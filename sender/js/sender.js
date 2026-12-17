@@ -27,56 +27,117 @@ export function showToast(message, type = 'info') {
 // -------------------------------------------------------------
 // TAB 1: Connection & Handshake (index.html)
 // -------------------------------------------------------------
+
 export function initConnectionView() {
   const statusDot = document.getElementById('status-dot');
   const statusText = document.getElementById('status-text');
   const pingBtn = document.getElementById('btn-ping');
   const logTerminal = document.getElementById('sender-log');
+  const messageInput = document.getElementById('message-input');
+  const sendMessageBtn = document.getElementById('btn-send-message');
+  const messagesPanel = document.getElementById('sender-messages');
 
-  // Verify BroadcastChannel readiness
-  if (statusDot) {
-    statusDot.classList.add('connected');
-  }
-  if (statusText) {
-    statusText.textContent = 'BroadcastChannel Ready (skyguard)';
-  }
+  function appendLog(target, text) {
+    if (!target) return;
 
-  function appendLog(text) {
-    if (!logTerminal) return;
     const line = document.createElement('div');
     line.className = 'log-entry';
-    const timeStr = new Date().toLocaleTimeString();
-    line.innerHTML = `<span class="log-time">[${timeStr}]</span> ${text}`;
-    logTerminal.appendChild(line);
-    logTerminal.scrollTop = logTerminal.scrollHeight;
+
+    const time = document.createElement('span');
+    time.className = 'log-time';
+    time.textContent = `[${new Date().toLocaleTimeString()}] `;
+
+    const content = document.createElement('span');
+    content.textContent = text;
+
+    line.append(time, content);
+    target.appendChild(line);
+    target.scrollTop = target.scrollHeight;
   }
 
-  appendLog('SkyGuard AI Sender transport initialized.');
+  function setConnectionStatus(connected) {
+    if (statusDot) {
+      statusDot.classList.toggle('connected', connected);
+    }
+    if (statusText) {
+      statusText.textContent = connected
+        ? 'Connected to SkyGuard Server'
+        : 'Reconnecting to SkyGuard Server...';
+    }
+  }
 
-  // Wait for a reply from the receiver so the UI confirms actual delivery.
+  appendLog(logTerminal, 'Sender initialized. Connecting to SkyGuard server...');
+
   onReceive((payload) => {
-    if (payload && payload.type === 'ping-ack') {
+    if (!payload) return;
+
+    if (payload.type === 'system') {
+      if (payload.event === 'connected') {
+        setConnectionStatus(true);
+        appendLog(logTerminal, `Connected to room: ${payload.room}`);
+      } else if (payload.event === 'disconnected') {
+        setConnectionStatus(false);
+        appendLog(logTerminal, 'Server connection lost. Reconnecting...');
+      }
+      return;
+    }
+
+    if (payload.type === 'ping-ack') {
       const sentAt = payload.replyTo ? Date.parse(payload.replyTo) : NaN;
-      const latency = Number.isFinite(sentAt) ? Math.max(0, Date.now() - sentAt) : null;
-      appendLog(`Receiver acknowledgement received${latency !== null ? ` • round trip ${latency} ms` : ''}.`);
-      showToast('Receiver acknowledged the test ping', 'success');
+      const latency = Number.isFinite(sentAt)
+        ? Math.max(0, Date.now() - sentAt)
+        : null;
+
+      appendLog(
+        logTerminal,
+        `Receiver acknowledgement received${latency !== null ? ` • round trip ${latency} ms` : ''}.`
+      );
+      return;
+    }
+
+    if (payload.type === 'chat-message') {
+      appendLog(
+        messagesPanel,
+        `${payload.station || 'Receiver'}: ${payload.message || ''}`
+      );
     }
   });
 
   if (pingBtn) {
     pingBtn.addEventListener('click', () => {
-      const pingPayload = {
+      const timestamp = new Date().toISOString();
+
+      send({
         type: 'ping',
         station: 'SENDER_NODE',
-        timestamp: new Date().toISOString(),
+        timestamp,
         message: 'Ping from SkyGuard Sender'
-      };
-      send(pingPayload);
-      appendLog('Ping sent. Waiting for receiver acknowledgement...');
-      showToast('Ping sent; awaiting receiver acknowledgement', 'info');
+      });
+
+      appendLog(logTerminal, 'Ping sent. Waiting for receiver acknowledgement...');
     });
   }
+
+  function sendChatMessage() {
+    const message = messageInput?.value.trim();
+    if (!message) return;
+
+    send({
+      type: 'chat-message',
+      station: 'SENDER_NODE',
+      timestamp: new Date().toISOString(),
+      message
+    });
+
+    appendLog(messagesPanel, `You: ${message}`);
+    messageInput.value = '';
+  }
+
+  if (sendMessageBtn) {
+    sendMessageBtn.addEventListener('click', sendChatMessage);
+  }
 }
+
 
 // -------------------------------------------------------------
 // TAB 2: Karnataka Map & Controls (stations.html)
