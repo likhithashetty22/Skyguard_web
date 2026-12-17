@@ -142,10 +142,10 @@ export function initReceiverConnectionView() {
   const btnClearLog = document.getElementById('btn-clear-log');
 
   if (statusDot) {
-    statusDot.classList.add('connected');
+    statusDot.classList.remove('connected');
   }
   if (statusText) {
-    statusText.textContent = 'Listening on BroadcastChannel (skyguard)';
+    statusText.textContent = 'Connecting to SkyGuard Server...';
   }
 
   function renderTerminalEntry(entryText, timeStr) {
