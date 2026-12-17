@@ -1,95 +1,104 @@
-// sender/js/transport.js
-// Wraps BroadcastChannel('skyguard') behind exactly two exported functions:
-// send(payload) and onReceive(callback)
-// Robust cross-tab transport with message deduplication and localStorage synchronization.
 
-const CHANNEL_NAME = 'skyguard';
-let channel = null;
+// SkyGuard cross-device WebSocket transport
+// Both sender and receiver must use the same room ID.
 
-try {
-  if (typeof BroadcastChannel !== 'undefined') {
-    channel = new BroadcastChannel(CHANNEL_NAME);
-  }
-} catch (e) {
-  console.warn('[SkyGuard Transport] BroadcastChannel initialization warning:', e);
-}
+const ROOM_ID = 'skyguard-demo';
+
+const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+const WS_URL = `${protocol}//${window.location.host}/ws/skyguard/${ROOM_ID}`;
 
 const subscribers = [];
-const seenMessageIds = new Set();
-const MAX_SEEN_IDS = 100;
+const pendingMessages = [];
+const MAX_PENDING = 100;
 
-function dispatchToSubscribers(data) {
-  for (const cb of subscribers) {
+let socket = null;
+let reconnectTimer = null;
+let reconnectDelay = 1500;
+
+function dispatch(payload) {
+  subscribers.forEach((callback) => {
     try {
-      cb(data);
-    } catch (err) {
-      console.error('[SkyGuard Transport] Subscriber callback error:', err);
+      callback(payload);
+    } catch (error) {
+      console.error('[SkyGuard] Message handler error:', error);
     }
-  }
+  });
 }
 
-function handleIncomingEnvelope(envelope) {
-  if (!envelope) return;
-
-  // If envelope has ID, deduplicate across BroadcastChannel and storage events
-  if (envelope._sg_id) {
-    if (seenMessageIds.has(envelope._sg_id)) {
-      return;
-    }
-    seenMessageIds.add(envelope._sg_id);
-    if (seenMessageIds.size > MAX_SEEN_IDS) {
-      const oldest = seenMessageIds.values().next().value;
-      seenMessageIds.delete(oldest);
-    }
-    dispatchToSubscribers(envelope.data !== undefined ? envelope.data : envelope);
+function connect() {
+  if (
+    socket &&
+    (socket.readyState === WebSocket.OPEN ||
+     socket.readyState === WebSocket.CONNECTING)
+  ) {
     return;
   }
 
-  // Direct raw message fallback
-  dispatchToSubscribers(envelope);
-}
+  try {
+    socket = new WebSocket(WS_URL);
 
-// Attach BroadcastChannel listener once
-if (channel) {
-  channel.addEventListener('message', (event) => {
-    handleIncomingEnvelope(event.data);
-  });
-}
+    socket.addEventListener('open', () => {
+      console.log('[SkyGuard] Connected to room:', ROOM_ID);
+      reconnectDelay = 1500;
 
-// Attach localStorage storage-event listener once for cross-window / cross-tab sync
-if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (event) => {
-    if (event.key === 'skyguard_transport_bus' && event.newValue) {
+      dispatch({
+        type: 'system',
+        event: 'connected',
+        room: ROOM_ID
+      });
+
+      // Send anything queued while the connection was opening.
+      while (pendingMessages.length > 0 && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify(pendingMessages.shift()));
+      }
+    });
+
+    socket.addEventListener('message', (event) => {
       try {
-        const envelope = JSON.parse(event.newValue);
-        handleIncomingEnvelope(envelope);
-      } catch (_) {}
-    }
-  });
+        dispatch(JSON.parse(event.data));
+      } catch (error) {
+        console.warn('[SkyGuard] Invalid server message:', error);
+      }
+    });
+
+    socket.addEventListener('close', () => {
+      dispatch({ type: 'system', event: 'disconnected', room: ROOM_ID });
+      scheduleReconnect();
+    });
+
+    socket.addEventListener('error', (error) => {
+      console.warn('[SkyGuard] WebSocket error:', error);
+    });
+  } catch (error) {
+    console.error('[SkyGuard] Could not connect:', error);
+    scheduleReconnect();
+  }
+}
+
+function scheduleReconnect() {
+  if (reconnectTimer) return;
+
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connect();
+    reconnectDelay = Math.min(reconnectDelay * 1.5, 10000);
+  }, reconnectDelay);
 }
 
 export function send(payload) {
-  const envelope = {
-    _sg_id: Math.random().toString(36).slice(2) + '-' + Date.now(),
-    data: payload
-  };
+  if (!payload || typeof payload !== 'object') return;
 
-  // Record own message ID so we don't process our own storage echo
-  seenMessageIds.add(envelope._sg_id);
-
-  // 1. Post to BroadcastChannel
-  if (channel) {
-    try {
-      channel.postMessage(envelope);
-    } catch (err) {
-      console.warn('[SkyGuard Transport] BroadcastChannel postMessage warning:', err);
-    }
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify(payload));
+    return;
   }
 
-  // 2. Sync to localStorage for tabs that navigated or opened via file://
-  try {
-    localStorage.setItem('skyguard_transport_bus', JSON.stringify(envelope));
-  } catch (_) {}
+  if (pendingMessages.length >= MAX_PENDING) {
+    pendingMessages.shift();
+  }
+
+  pendingMessages.push(payload);
+  connect();
 }
 
 export function onReceive(callback) {
@@ -97,3 +106,6 @@ export function onReceive(callback) {
     subscribers.push(callback);
   }
 }
+
+// Start the connection as soon as this module is loaded.
+connect();
