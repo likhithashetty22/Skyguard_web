@@ -53,6 +53,9 @@
       <a href="#hardware-health" class="sidebar-item">
         <span class="nav-text">Hardware Telemetry Gauges</span>
       </a>
+      <a href="#device-connectivity" class="sidebar-item">
+        <span class="nav-text">Device Connectivity & Ping Test</span>
+      </a>
       <a href="#analytics-charts" class="sidebar-item">
         <span class="nav-text">Analytics & Signal Charts</span>
       </a>
@@ -249,6 +252,44 @@
               <div class="node-stat"><span>Local Buffer:</span> <strong>Active Ingestion Buffer</strong></div>
               <div class="node-stat"><span>Verdicts:</span> <strong>TinyML Pure Rules + AE Ingest</strong></div>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- DEVICE CONNECTIVITY: Sender / Receiver communication test -->
+      <section id="device-connectivity" class="content-section">
+        <div class="section-title-row">
+          <div>
+            <h2 class="section-heading">Device Connectivity & Ping Test</h2>
+            <p class="section-subheading">Test sender-to-receiver message delivery using the deployed SkyGuard consoles.</p>
+          </div>
+        </div>
+        <div class="node-cards-grid" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem;">
+          <div class="node-card">
+            <div class="node-card-header"><span class="node-title">Sender Console</span><span class="badge badge-normal">Transmit</span></div>
+            <div class="node-body">
+              <p>Open the sender, then click Send Test Ping. The sender waits for a receiver acknowledgement.</p>
+              <a class="btn btn-primary btn-block" href="/sender/" target="_blank" rel="noopener">Open Sender Console ↗</a>
+            </div>
+          </div>
+          <div class="node-card">
+            <div class="node-card-header"><span class="node-title">Receiver Console</span><span class="badge badge-normal">Receive</span></div>
+            <div class="node-body">
+              <p>Open this first and keep it running. Incoming pings appear in its activity log.</p>
+              <a class="btn btn-primary btn-block" href="/receiver/" target="_blank" rel="noopener">Open Receiver Console ↗</a>
+            </div>
+          </div>
+        </div>
+        <div class="node-card" style="margin-top: 1rem;">
+          <div class="node-card-header"><span class="node-title">Test procedure</span></div>
+          <div class="node-body">
+            <ol style="padding-left: 1.25rem; line-height: 1.8;">
+              <li>Open the Receiver Console first.</li>
+              <li>Open the Sender Console in another tab in the same browser.</li>
+              <li>Click Send Test Ping.</li>
+              <li>Confirm the receiver logs the ping and the sender receives its acknowledgement.</li>
+            </ol>
+            <p class="gauge-label" style="margin-top: 0.75rem;">Scope: browser BroadcastChannel communication between tabs on this deployed origin. This is not an ICMP network ping or proof of connectivity to a physical ESP32 on another network.</p>
           </div>
         </div>
       </section>
