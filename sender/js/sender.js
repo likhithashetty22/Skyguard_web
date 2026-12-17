@@ -1,7 +1,7 @@
 // sender/js/sender.js
 // Main logic for Sender Console across all three tabs
 
-import { send } from './transport.js';
+import { send, onReceive } from './transport.js';
 import { loadStations, loadStationData, DEFAULT_STATIONS } from './stations-data.js';
 import { runEdgeInference } from '../../shared/edge-inference.js';
 
@@ -53,6 +53,16 @@ export function initConnectionView() {
 
   appendLog('SkyGuard AI Sender transport initialized.');
 
+  // Wait for a reply from the receiver so the UI confirms actual delivery.
+  onReceive((payload) => {
+    if (payload && payload.type === 'ping-ack') {
+      const sentAt = payload.replyTo ? Date.parse(payload.replyTo) : NaN;
+      const latency = Number.isFinite(sentAt) ? Math.max(0, Date.now() - sentAt) : null;
+      appendLog(`Receiver acknowledgement received${latency !== null ? ` • round trip ${latency} ms` : ''}.`);
+      showToast('Receiver acknowledged the test ping', 'success');
+    }
+  });
+
   if (pingBtn) {
     pingBtn.addEventListener('click', () => {
       const pingPayload = {
@@ -62,8 +72,8 @@ export function initConnectionView() {
         message: 'Ping from SkyGuard Sender'
       };
       send(pingPayload);
-      appendLog(`Ping sent: ${JSON.stringify(pingPayload)}`);
-      showToast('Test ping dispatched to receiver', 'success');
+      appendLog('Ping sent. Waiting for receiver acknowledgement...');
+      showToast('Ping sent; awaiting receiver acknowledgement', 'info');
     });
   }
 }
