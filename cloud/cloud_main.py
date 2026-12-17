@@ -662,52 +662,6 @@ async def contact_form_submit(payload: ContactPayload):
 # SKYGUARD CROSS-DEVICE COMMUNICATION RELAY
 # -----------------------------------------------------------------------------------------
 
-ROOM_CONNECTIONS = {}
-
-@app.websocket("/ws/skyguard/{room_id}")
-async def skyguard_websocket(websocket: WebSocket, room_id: str):
-    # Accept a device connection
-    await websocket.accept()
-
-    # Register this device in its communication room
-    peers = ROOM_CONNECTIONS.setdefault(room_id, set())
-    peers.add(websocket)
-
-    print(f"[SkyGuard WS] Device connected to room: {room_id}")
-
-    await websocket.send_json({
-        "type": "system",
-        "event": "connected",
-        "room": room_id
-    })
-
-    try:
-        while True:
-            # Receive a message from this device
-            message = await websocket.receive_json()
-
-            if not isinstance(message, dict):
-                continue
-
-            # Relay the message to every OTHER device in this room
-            for peer in tuple(peers):
-                if peer is websocket:
-                    continue
-
-                try:
-                    await peer.send_json(message)
-                except Exception:
-                    peers.discard(peer)
-
-    except WebSocketDisconnect:
-        print(f"[SkyGuard WS] Device disconnected from room: {room_id}")
-
-    finally:
-        peers.discard(websocket)
-
-        if not peers:
-            ROOM_CONNECTIONS.pop(room_id, None)
-
 # -----------------------------------------------------------------------------------------
 # Static Files & Dashboard UI Mounting
 # -----------------------------------------------------------------------------------------
