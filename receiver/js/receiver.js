@@ -135,46 +135,85 @@ export function clearTelemetryStorage() {
 // -------------------------------------------------------------
 // TAB 1: Connection & Ping Log (index.html)
 // -------------------------------------------------------------
+
 export function initReceiverConnectionView() {
   const statusDot = document.getElementById('status-dot');
   const statusText = document.getElementById('status-text');
   const logTerminal = document.getElementById('receiver-log');
   const btnClearLog = document.getElementById('btn-clear-log');
 
-  if (statusDot) {
-    statusDot.classList.remove('connected');
-  }
+  // Chat elements
+  const messagePanel = document.getElementById('receiver-messages');
+  const replyInput = document.getElementById('receiver-message-input');
+  const replyButton = document.getElementById('btn-receiver-send');
+
+  // Initial connection status
+  if (statusDot) statusDot.classList.remove('connected');
   if (statusText) {
     statusText.textContent = 'Connecting to SkyGuard Server...';
   }
 
+  // Safe terminal renderer
   function renderTerminalEntry(entryText, timeStr) {
     if (!logTerminal) return;
+
     const line = document.createElement('div');
     line.className = 'log-entry';
-    line.innerHTML = `<span class="log-time">[${timeStr || new Date().toLocaleTimeString()}]</span> ${entryText}`;
+
+    const time = document.createElement('span');
+    time.className = 'log-time';
+    time.textContent = `[${timeStr || new Date().toLocaleTimeString()}] `;
+
+    const content = document.createElement('span');
+    content.textContent = entryText;
+
+    line.append(time, content);
     logTerminal.appendChild(line);
     logTerminal.scrollTop = logTerminal.scrollHeight;
   }
 
-  // Load and render persistent past pings
+  // Chat renderer
+  function renderChatMessage(sender, message, timeStr) {
+    if (!messagePanel) return;
+
+    const line = document.createElement('div');
+    line.className = 'log-entry';
+
+    const time = document.createElement('span');
+    time.className = 'log-time';
+    time.textContent = `[${timeStr || new Date().toLocaleTimeString()}] `;
+
+    const content = document.createElement('span');
+    content.textContent = `${sender}: ${message}`;
+
+    line.append(time, content);
+    messagePanel.appendChild(line);
+    messagePanel.scrollTop = messagePanel.scrollHeight;
+  }
+
+  // Restore saved ping history
   if (logTerminal) {
     logTerminal.innerHTML = '';
+
     const storedPings = getPingsHistory();
+
     if (storedPings.length > 0) {
-      // Stored in reverse chrono, render chrono for display
       for (let i = storedPings.length - 1; i >= 0; i--) {
         const item = storedPings[i];
         renderTerminalEntry(item.text, item.time);
       }
     } else {
-      renderTerminalEntry('SkyGuard Receiver initialized. Waiting for incoming telemetry...');
+      renderTerminalEntry(
+        'SkyGuard Receiver initialized. Connecting to communication server...'
+      );
     }
   }
 
+  // Clear ping history
   if (btnClearLog) {
     btnClearLog.addEventListener('click', () => {
       clearPingsStorage();
+
       if (logTerminal) {
         logTerminal.innerHTML = '';
         renderTerminalEntry('Ping log cleared.');
@@ -182,13 +221,80 @@ export function initReceiverConnectionView() {
     });
   }
 
-  // Real-time listener on Tab 1
+  // Send a reply to the sender
+  function sendReply() {
+    const message = replyInput?.value.trim();
+    if (!message) return;
+
+    send({
+      type: 'chat-message',
+      station: 'RECEIVER_NODE',
+      timestamp: new Date().toISOString(),
+      message
+    });
+
+    renderChatMessage('You', message);
+    replyInput.value = '';
+  }
+
+  if (replyButton) {
+    replyButton.addEventListener('click', sendReply);
+  }
+
+  if (replyInput) {
+    replyInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        sendReply();
+      }
+    });
+  }
+
+  // Receive server messages
   onReceive((payload) => {
     if (!payload) return;
+
     const now = new Date().toLocaleTimeString();
 
+    // Server connection status
+    if (payload.type === 'system') {
+      const connected = payload.event === 'connected';
+
+      if (statusDot) {
+        statusDot.classList.toggle('connected', connected);
+      }
+
+      if (statusText) {
+        statusText.textContent = connected
+          ? 'Connected to SkyGuard Server'
+          : 'Reconnecting to SkyGuard Server...';
+      }
+
+      renderTerminalEntry(
+        connected
+          ? `Connected to room: ${payload.room}`
+          : 'Server connection lost. Reconnecting...',
+        now
+      );
+
+      return;
+    }
+
+    // Incoming chat message
+    if (payload.type === 'chat-message') {
+      renderChatMessage(
+        payload.station || 'Sender',
+        payload.message || '',
+        now
+      );
+
+      return;
+    }
+
+    // Incoming ping: acknowledge the sender
     if (payload.type === 'ping') {
       const msg = `Ping received from ${payload.station || 'Sender'} (${payload.message || 'Heartbeat OK'})`;
+
       send({
         type: 'ping-ack',
         station: 'RECEIVER_NODE',
@@ -196,59 +302,83 @@ export function initReceiverConnectionView() {
         replyTo: payload.timestamp,
         message: 'Receiver acknowledged ping'
       });
-      renderTerminalEntry(msg, now);
-      savePing({ text: msg, time: now });
-    } else if (payload.type === 'file-batch') {
-      const rowCount = Array.isArray(payload.rows) ? payload.rows.length : 0;
-      const msg = `File batch received (${rowCount} rows from ${payload.filename || 'Excel upload'}). Dispatched to Dashboard.`;
+
       renderTerminalEntry(msg, now);
       savePing({ text: msg, time: now });
 
-      // Persist batch into shared telemetry store
+      return;
+    }
+
+    // Incoming Excel / file batch
+    if (payload.type === 'file-batch') {
+      const rowCount = Array.isArray(payload.rows)
+        ? payload.rows.length
+        : 0;
+
+      const msg = `File batch received (${rowCount} rows from ${payload.filename || 'Excel upload'}). Dispatched to Dashboard.`;
+
+      renderTerminalEntry(msg, now);
+      savePing({ text: msg, time: now });
+
       if (Array.isArray(payload.rows)) {
         const history = getTelemetryHistory();
+
         for (const row of payload.rows) {
           history.unshift(row);
         }
+
         saveTelemetryHistory(history);
       }
-    } else if (payload.station) {
+
+      return;
+    }
+
+    // Incoming station telemetry / edge judgment
+    if (payload.station) {
       let evalResult;
-      const isEdgeJudgment = !!(payload.status && payload.decisionPath);
+
+      const isEdgeJudgment = !!(
+        payload.status && payload.decisionPath
+      );
 
       if (isEdgeJudgment) {
         evalResult = {
           status: payload.status,
-          confidence: payload.confidence != null ? payload.confidence : 0.9,
-          rootCause: payload.rootCause || "Virtual ESP32 Edge Judgment",
+          confidence: payload.confidence != null
+            ? payload.confidence
+            : 0.9,
+          rootCause: payload.rootCause || 'Virtual ESP32 Edge Judgment',
           decisionPath: payload.decisionPath || []
         };
       } else {
         evalResult = checkAnomaly(payload);
       }
 
-      // Sync to station registry
+      // Update station registry
       updateStation(payload.station, evalResult);
 
-      // Forward telemetry & verdict upstream to Cloud Repository
+      // Forward telemetry to cloud
       forwardToCloud(payload, evalResult);
 
       const isAnomaly = evalResult.status !== 'normal';
       const icon = isAnomaly ? '⚠️ [ANOMALY]' : '✅ [TELEMETRY]';
-      const sourceTag = isEdgeJudgment ? '[Virtual ESP32 Edge]' : '[Rule Engine]';
-      const detail = `${payload.station} | ${sourceTag} Status: ${evalResult.status.toUpperCase()} (${Math.round(evalResult.confidence * 100)}% Conf) • ${evalResult.rootCause}`;
-      
+      const sourceTag = isEdgeJudgment
+        ? '[Virtual ESP32 Edge]'
+        : '[Rule Engine]';
+
+      const detail =
+        `${payload.station} | ${sourceTag} Status: ${evalResult.status.toUpperCase()} (${Math.round(evalResult.confidence * 100)}% Conf) • ${evalResult.rootCause}`;
+
       renderTerminalEntry(`${icon} ${detail}`, now);
       savePing({ text: `${icon} ${detail}`, time: now });
 
-      // Persist reading to telemetry store so Dashboard has it when user navigates
+      // Persist telemetry for the dashboard
       const history = getTelemetryHistory();
       history.unshift(payload);
       saveTelemetryHistory(history);
     }
   });
 }
-
 // -------------------------------------------------------------
 // TAB 2: Anomaly Detection Dashboard (dashboard.html)
 // -------------------------------------------------------------
