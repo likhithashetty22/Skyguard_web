@@ -2,7 +2,7 @@
 // Receiver Application Logic: Ingestion, Anomaly Rule Execution, Unified Rendering & Side Panel
 // Features persistent localStorage state across tab navigations so pings and telemetry never vanish!
 
-import { onReceive } from './transport.js';
+import { onReceive, send } from './transport.js';
 import { checkAnomaly, mergeVerdicts } from './anomaly-rules.js';
 import { updateStation } from './station-registry.js';
 
@@ -12,7 +12,7 @@ const TELEMETRY_STORAGE_KEY = 'skyguard_telemetry_history_v1';
 const PINGS_STORAGE_KEY = 'skyguard_pings_history_v1';
 
 const MAX_STORED_ITEMS = 100;
-const CLOUD_INGEST_URL = 'http://localhost:8000/cloud/ingest';
+const CLOUD_INGEST_URL = '/cloud/ingest';
 
 // Cloud Upstream Relay (Edge ESP32 / Receiver -> IMD Cloud Central)
 export async function forwardToCloud(reading, evalResult) {
@@ -189,6 +189,13 @@ export function initReceiverConnectionView() {
 
     if (payload.type === 'ping') {
       const msg = `Ping received from ${payload.station || 'Sender'} (${payload.message || 'Heartbeat OK'})`;
+      send({
+        type: 'ping-ack',
+        station: 'RECEIVER_NODE',
+        timestamp: new Date().toISOString(),
+        replyTo: payload.timestamp,
+        message: 'Receiver acknowledged ping'
+      });
       renderTerminalEntry(msg, now);
       savePing({ text: msg, time: now });
     } else if (payload.type === 'file-batch') {
