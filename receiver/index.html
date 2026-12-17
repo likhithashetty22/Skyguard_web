@@ -62,6 +62,16 @@
         </a>
       </div>
 
+      <div class="detail-section" style="margin-bottom: 1.5rem; padding: 1rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-md);">
+        <h3 style="margin-bottom: 0.75rem;">Live Messages</h3>
+        <div id="receiver-messages" class="log-terminal" style="min-height: 120px; margin-bottom: 1rem;"></div>
+        <textarea id="receiver-message-input" placeholder="Reply to the sender..." rows="3"
+          style="width: 100%; padding: 0.75rem; border-radius: 6px; background: var(--bg-surface); color: var(--text-main); border: 1px solid var(--border-subtle);"></textarea>
+        <button id="btn-receiver-send" class="btn btn-primary" style="margin-top: 0.5rem;">
+          Send Reply
+        </button>
+      </div>
+
       <div>
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
           <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase;">Incoming Message Stream (Persisted)</label>
