@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -48,14 +49,16 @@
     <div class="card">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Level 1: Receiver Transport Listener</h2>
-          <p class="card-description">Listens on the client-side <code>BroadcastChannel('skyguard')</code> for test pings and live telemetry broadcasts.</p>
+          <h2 class="card-title">Level 1: WebSocket Receiver Listener</h2>
+          <p class="card-description">
+            Listens for test pings, messages, and live telemetry through the SkyGuard cloud-hosted WebSocket relay. Supports Sender devices across different networks.
+          </p>
         </div>
       </div>
 
       <div class="detail-section" style="margin-bottom: 1.5rem; background: var(--bg-surface-elevated); border: 1px solid var(--border-subtle); padding: 1rem; border-radius: var(--radius-md);">
         <p style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 0.75rem;">
-          Open <code>sender/index.html</code> in an adjacent tab and click <strong>"Send Test Ping"</strong> to see live events logged below. Incoming anomalies are automatically stored and rendered in the Anomaly Dashboard.
+          Open the SkyGuard Sender on another device using the same deployed website. Click "Send Test Ping" to verify real-time communication. Incoming anomalies are automatically stored and rendered in the Anomaly Dashboard.
         </p>
         <a href="dashboard.html" class="btn btn-primary" style="font-size: 0.85rem;">
           Go to Anomaly Detection Dashboard (Tab 2) →
@@ -76,7 +79,7 @@
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
           <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase;">Incoming Message Stream (Persisted)</label>
           <div style="display: flex; gap: 0.5rem; align-items: center;">
-            <span style="font-size: 0.75rem; color: var(--text-muted);">Channel: 'skyguard'</span>
+            <span style="font-size: 0.75rem; color: var(--text-muted);">WebSocket Room: skyguard-demo</span>
             <button id="btn-clear-log" class="btn btn-outline btn-sm" style="font-size: 0.75rem; padding: 2px 8px;">Clear Log</button>
           </div>
         </div>
@@ -87,9 +90,11 @@
 
   <script type="module">
     import { initReceiverConnectionView } from './js/receiver.js';
+
     function boot() {
       initReceiverConnectionView();
     }
+
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', boot);
     } else {
