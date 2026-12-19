@@ -37,16 +37,37 @@
   padding: 0;
 }
 
+
 body {
-  font-family: var(--font-sans);
-  background-color: var(--bg-primary);
+  font-family: var(--font-family);
+  background: transparent;
   color: var(--text-main);
-  line-height: 1.5;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  overflow-x: hidden;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  position: relative;
 }
+
+/* Animated sky background */
+#sky-background-frame {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+/* Keep Receiver content above the background */
+.app-header,
+.app-main {
+  position: relative;
+  z-index: 1;
+}
+
 
 /* Typography Helpers */
 .font-mono { font-family: var(--font-mono); }
