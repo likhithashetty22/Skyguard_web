@@ -3,14 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SkyGuard AI — Central Telemetry & Anomaly Command Portal</title>
-  
-  <!-- Technical SEO & Meta Tags -->
-  <meta name="description" content="SkyGuard AI Real-Time Anomaly Detection & Cloud Telemetry Command Center for Automatic Weather Stations (AWS)." />
-  <meta property="og:title" content="SkyGuard AI — Cloud Telemetry Dashboard" />
-  <meta property="og:description" content="Enterprise hardware health visualization, edge-to-cloud telemetry ingestion, and continuous autoencoder retraining." />
-  <meta property="og:type" content="website" />
-  <meta name="twitter:card" content="summary_large_image" />
+  <title>SkyGuard AI Anomaly Command Portal</title>
 
   <!-- Google Fonts: Inter & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -31,13 +24,9 @@
   <link rel="stylesheet" href="css/custom.css" />
 </head>
 <body class="dashboard-layout">
-
-<iframe
-  id="sky-background-frame"
-  src="bgsky.html"
-  title="Animated sky background"
-  aria-hidden="true">
-</iframe>
+  <div id="canvas-container" aria-hidden="true">
+    <canvas id="skyCanvas"></canvas>
+  </div>
 
   <!-- Left Sidebar Navigation Panel -->
   <aside class="sidebar-container" aria-label="Main Navigation">
@@ -57,12 +46,6 @@
       <a href="#regional-overview" class="sidebar-item active">
         <span class="nav-text">Regional Map Grid</span>
       </a>
-      <a href="#hardware-health" class="sidebar-item">
-        <span class="nav-text">Hardware Telemetry Gauges</span>
-      </a>
-      <a href="#device-connectivity" class="sidebar-item">
-        <span class="nav-text">Device Connectivity & Ping Test</span>
-      </a>
       <a href="#analytics-charts" class="sidebar-item">
         <span class="nav-text">Analytics & Signal Charts</span>
       </a>
@@ -71,17 +54,6 @@
       </a>
       <a href="#retraining-lab" class="sidebar-item">
         <span class="nav-text">Continuous Retraining Lab</span>
-      </a>
-
-      <div class="menu-label" style="margin-top: 1.5rem;">System & Documentation</div>
-      <a href="#" id="btn-open-arch-modal" class="sidebar-item">
-        <span class="nav-text">System Architecture</span>
-      </a>
-      <a href="#" id="btn-open-privacy-modal" class="sidebar-item">
-        <span class="nav-text">Privacy Policy</span>
-      </a>
-      <a href="#" id="btn-open-terms-modal" class="sidebar-item">
-        <span class="nav-text">Terms & Conditions</span>
       </a>
       <a href="/docs" target="_blank" class="sidebar-item external">
         <span class="nav-text">OpenAPI Docs ↗</span>
@@ -105,7 +77,7 @@
     <!-- Top Masthead Ribbon -->
     <header class="top-header">
       <div class="top-header-left">
-        <h1 class="portal-title">Central AWS Telemetry Engine | High-Precipitation Grid</h1>
+        <h1 class="portal-title">Central AWS Telemetry Engine</h1>
       </div>
       <div class="status-ribbon">
         <div class="status-item">
@@ -154,16 +126,6 @@
 
         <div class="kpi-card">
           <div class="kpi-header">
-            <span class="kpi-title">Mean Reconstruction Error</span>
-          </div>
-          <div class="kpi-body">
-            <div class="kpi-val text-cyan font-mono" id="kpi-mean-error">0.0142</div>
-            <div class="kpi-delta" id="kpi-threshold-compare">Rejection Threshold: <span id="kpi-current-thresh">0.0250</span></div>
-          </div>
-        </div>
-
-        <div class="kpi-card">
-          <div class="kpi-header">
             <span class="kpi-title">Active Neural Model</span>
           </div>
           <div class="kpi-body">
@@ -177,8 +139,7 @@
       <section id="regional-overview" class="content-section">
         <div class="section-title-row">
           <div>
-            <h2 class="section-heading">Regional Telemetry Overview • Western Ghats Grid</h2>
-            <p class="section-subheading">Spatial distribution across high-precipitation stations (Agumbe, Kottigehara, Kammaradi, Kalasa, Bhagamandala)</p>
+            <h2 class="section-heading">Regional Telemetry Overview</h2>
           </div>
           <div class="map-legend">
             <span class="legend-item"><span class="legend-dot dot-normal"></span> Nominal Status</span>
@@ -209,98 +170,6 @@
         </div>
       </section>
 
-      <!-- SECTION 2: Hardware Health Gauges & Node Cards -->
-      <section id="hardware-health" class="content-section">
-        <div class="section-title-row">
-          <div>
-            <h2 class="section-heading">Hardware Telemetry & Communication Visualizer</h2>
-            <p class="section-subheading">Live physical signal metrics, latency gauges, and node operational indicators.</p>
-          </div>
-        </div>
-
-        <div class="hardware-gauges-grid">
-          <!-- Gauges Panel -->
-          <div class="gauge-card">
-            <div class="gauge-header">Signal Strength (RSSI)</div>
-            <div class="gauge-val font-mono" id="gauge-rssi-val">-68 dBm</div>
-            <div class="gauge-track"><div id="gauge-rssi-bar" class="gauge-bar" style="width: 75%;"></div></div>
-            <span class="gauge-label">Range: -110 dBm (Weak) to -40 dBm (Optimal)</span>
-          </div>
-
-          <div class="gauge-card">
-            <div class="gauge-header">Ping & Latency</div>
-            <div class="gauge-val font-mono" id="gauge-latency-val">42 ms</div>
-            <div class="gauge-track"><div id="gauge-latency-bar" class="gauge-bar" style="width: 25%; background-color: #38bdf8;"></div></div>
-            <span class="gauge-label">Threshold Warning: > 150 ms</span>
-          </div>
-        </div>
-
-        <!-- Node Health Cards -->
-        <div class="node-cards-grid" style="margin-top: 1.5rem;">
-          <div class="node-card">
-            <div class="node-card-header">
-              <span class="node-title">Sender Node (Edge AWS Sensor)</span>
-              <span class="badge badge-normal">Active</span>
-            </div>
-            <div class="node-body">
-              <div class="node-stat"><span>Handshake:</span> <strong>Connected (BroadcastChannel)</strong></div>
-              <div class="node-stat"><span>Sample Rate:</span> <strong>1 Hz / 10 Hz Configurable</strong></div>
-              <div class="node-stat"><span>Active Sensors:</span> <strong>BMP280, DHT22, Anemometer</strong></div>
-            </div>
-          </div>
-
-          <div class="node-card">
-            <div class="node-card-header">
-              <span class="node-title">Receiver Node (Edge Gateway Hub)</span>
-              <span class="badge badge-normal">Active</span>
-            </div>
-            <div class="node-body">
-              <div class="node-stat"><span>Ingest Relays:</span> <strong>HTTP POST /cloud/ingest</strong></div>
-              <div class="node-stat"><span>Local Buffer:</span> <strong>Active Ingestion Buffer</strong></div>
-              <div class="node-stat"><span>Verdicts:</span> <strong>TinyML Pure Rules + AE Ingest</strong></div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- DEVICE CONNECTIVITY: Sender / Receiver communication test -->
-      <section id="device-connectivity" class="content-section">
-        <div class="section-title-row">
-          <div>
-            <h2 class="section-heading">Device Connectivity & Ping Test</h2>
-            <p class="section-subheading">Test sender-to-receiver message delivery using the deployed SkyGuard consoles.</p>
-          </div>
-        </div>
-        <div class="node-cards-grid" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem;">
-          <div class="node-card">
-            <div class="node-card-header"><span class="node-title">Sender Console</span><span class="badge badge-normal">Transmit</span></div>
-            <div class="node-body">
-              <p>Open the sender, then click Send Test Ping. The sender waits for a receiver acknowledgement.</p>
-              <a class="btn btn-primary btn-block" href="/sender/" target="_blank" rel="noopener">Open Sender Console ↗</a>
-            </div>
-          </div>
-          <div class="node-card">
-            <div class="node-card-header"><span class="node-title">Receiver Console</span><span class="badge badge-normal">Receive</span></div>
-            <div class="node-body">
-              <p>Open this first and keep it running. Incoming pings appear in its activity log.</p>
-              <a class="btn btn-primary btn-block" href="/receiver/" target="_blank" rel="noopener">Open Receiver Console ↗</a>
-            </div>
-          </div>
-        </div>
-        <div class="node-card" style="margin-top: 1rem;">
-          <div class="node-card-header"><span class="node-title">Test procedure</span></div>
-          <div class="node-body">
-            <ol style="padding-left: 1.25rem; line-height: 1.8;">
-              <li>Open the Receiver Console first.</li>
-              <li>Open the Sender Console in another tab in the same browser.</li>
-              <li>Click Send Test Ping.</li>
-              <li>Confirm the receiver logs the ping and the sender receives its acknowledgement.</li>
-            </ol>
-            <p class="gauge-label" style="margin-top: 0.75rem;">Scope: browser BroadcastChannel communication between tabs on this deployed origin. This is not an ICMP network ping or proof of connectivity to a physical ESP32 on another network.</p>
-          </div>
-        </div>
-      </section>
-
       <!-- SECTION 3: Time-Series Analytics & Pre-Export Data Filtering -->
       <section id="analytics-charts" class="content-section">
         <div class="section-title-row">
@@ -321,8 +190,7 @@
       <section id="central-repository" class="content-section">
         <div class="section-title-row">
           <div>
-            <h2 class="section-heading">Central Data Repository • Excel & CSV Export System</h2>
-            <p class="section-subheading">Download raw & reconstructed telemetry with full session audit metadata.</p>
+            <h2 class="section-heading">Central Data Repository | Excel & CSV Export System</h2>
           </div>
           <div class="table-controls">
             <button id="btn-export-excel" class="btn btn-primary btn-sm">Export Excel (.xlsx)</button>
@@ -363,8 +231,7 @@
       <section id="retraining-lab" class="content-section">
         <div class="section-title-row">
           <div>
-            <h2 class="section-heading">Continuous Learning Lab • PyTorch Autoencoder Retraining</h2>
-            <p class="section-subheading">Closed-loop model refinement and dynamic threshold recalibration.</p>
+            <h2 class="section-heading">PyTorch Autoencoder Retraining</h2>
           </div>
         </div>
 
@@ -372,8 +239,6 @@
           <!-- Control Panel -->
           <div class="retrain-controls-card">
             <div class="card-title">Retraining Pipeline Controller</div>
-            <p class="card-desc">Simulates scheduled or on-demand neural model recalibration.</p>
-
             <form id="retrain-form" class="retrain-form">
               <div class="form-row">
                 <div class="form-group">
@@ -400,7 +265,7 @@
 
           <!-- Visualization Panel -->
           <div class="retrain-visualization-card">
-            <div class="card-title">Autoencoder Reconstruction Loss (MSE)</div>
+            <div class="card-title">Autoencoder Reconstruction Loss</div>
             <div class="chart-container">
               <canvas id="lossChart"></canvas>
             </div>
@@ -409,71 +274,10 @@
       </section>
 
     </main>
-
-    <!-- Footer -->
-    <footer class="top-footer">
-      <div class="footer-content">
-        <div>
-          <strong>SkyGuard AI • Cloud Telemetry & Continuous Learning Platform</strong><br />
-          Enterprise Telemetry Ingestion Node
-        </div>
-        <div class="footer-links font-mono">
-          Status: Operational
-        </div>
-      </div>
-    </footer>
-
   </div>
 
-  <!-- Cookie Consent Banner -->
-  <div id="cookie-consent-banner" class="cookie-banner">
-    <div class="cookie-text">
-      <strong>Cookie & Privacy Consent</strong>
-      <span>This system uses local browser storage to persist telemetry session logs and user settings.</span>
-    </div>
-    <button id="btn-accept-cookies" class="btn btn-primary btn-sm">Accept & Save Preferences</button>
-  </div>
-
-  <!-- System Architecture Modal -->
-  <div id="modal-architecture" class="modal-overlay">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3>SkyGuard AI System Architecture</h3>
-        <button id="btn-close-arch-modal" class="modal-close">✕</button>
-      </div>
-      <div class="modal-body">
-        <p><strong>1. AWS Sensor Simulation (Sender Node):</strong> Captures temperature, humidity, pressure, and calculates signal parameters (RSSI, Latency).</p>
-        <p><strong>2. Edge Gateway (Receiver Node):</strong> Evaluates real-time threshold spike rules and TinyML verdicts via client-side BroadcastChannel.</p>
-        <p><strong>3. Central Cloud Pipeline (FastAPI Backend):</strong> Ingests telemetry, streams hardware metrics, and executes PyTorch Autoencoder retraining.</p>
-      </div>
-    </div>
-  </div>
-
-  <!-- Privacy Policy Modal -->
-  <div id="modal-privacy" class="modal-overlay">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3>Privacy Policy</h3>
-        <button id="btn-close-privacy-modal" class="modal-close">✕</button>
-      </div>
-      <div class="modal-body">
-        <p>SkyGuard AI operates as an enterprise telemetry demonstration system. All stored logs are retained locally or within the designated deployment database. No personal identifying information is transmitted to third parties.</p>
-      </div>
-    </div>
-  </div>
-
-  <!-- Terms & Conditions Modal -->
-  <div id="modal-terms" class="modal-overlay">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3>Terms & Conditions</h3>
-        <button id="btn-close-terms-modal" class="modal-close">✕</button>
-      </div>
-      <div class="modal-body">
-        <p>This software is provided for meteorological telemetry monitoring, anomaly detection, and research. System operators are responsible for verifying hardware calibrations and telemetry endpoints.</p>
-      </div>
-    </div>
-  </div>
+  <!-- Pixel Grid Sky Background -->
+  <script src="js/bgsky.js"></script>
 
   <!-- Leaflet Map Script -->
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>

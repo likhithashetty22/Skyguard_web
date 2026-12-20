@@ -3,18 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SkyGuard AI — Sender Console (Karnataka Map)</title>
+  <title>SkyGuard AI Sender Console</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="css/theme.css">
   <link rel="stylesheet" href="css/sender.css">
 </head>
 <body>
-<iframe
-  id="sky-background-frame"
-  src="bgsky.html"
-  title="Animated sky background"
-  aria-hidden="true">
-</iframe>
+<div id="canvas-container" aria-hidden="true">
+  <canvas id="skyCanvas"></canvas>
+</div>
   <!-- App Header & Navigation Tabs -->
   <header class="app-header">
     <div class="header-inner">
@@ -51,9 +48,6 @@
       <div class="card-header">
         <div>
           <h2 class="card-title">Western Ghats AWS Network (Karnataka)</h2>
-          <p class="card-description">
-            Automatic Weather Stations in Agumbe, Kottigehara, Kammaradi, Kalasa, and Bhagamandala. Click a pin to inspect detailed station records.
-          </p>
         </div>
 
         <div class="map-floating-controls" style="margin-top: 0;">
@@ -82,6 +76,7 @@
     </div>
   </main>
 
+  <script src="../shared/bgsky.js"></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script type="module">
     import { initMapView } from './js/sender.js';

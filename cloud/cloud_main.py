@@ -14,7 +14,7 @@ import sqlite3
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, HTTPException, BackgroundTasks, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, FileResponse
@@ -44,57 +44,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-
-# -----------------------------------------------------------------------------------------
-# SkyGuard WebSocket Relay — Cross-Device Sender / Receiver Communication
-# -----------------------------------------------------------------------------------------
-
-ROOM_CONNECTIONS: Dict[str, set] = {}
-
-
-@app.websocket("/ws/skyguard/{room_id}")
-async def skyguard_websocket(websocket: WebSocket, room_id: str):
-    await websocket.accept()
-
-    if room_id not in ROOM_CONNECTIONS:
-        ROOM_CONNECTIONS[room_id] = set()
-
-    ROOM_CONNECTIONS[room_id].add(websocket)
-    print(f"[SkyGuard WS] Client connected to room: {room_id}")
-
-    try:
-        while True:
-            message = await websocket.receive_text()
-
-            # Forward the message to every other connected client in this room.
-            disconnected = set()
-
-            for peer in list(ROOM_CONNECTIONS.get(room_id, set())):
-                if peer is websocket:
-                    continue
-
-                try:
-                    await peer.send_text(message)
-                except Exception:
-                    disconnected.add(peer)
-
-            # Remove clients that could no longer receive messages.
-            for peer in disconnected:
-                ROOM_CONNECTIONS[room_id].discard(peer)
-
-    except WebSocketDisconnect:
-        print(f"[SkyGuard WS] Client disconnected from room: {room_id}")
-
-    except Exception as exc:
-        print(f"[SkyGuard WS] Connection error: {exc}")
-
-    finally:
-        ROOM_CONNECTIONS.get(room_id, set()).discard(websocket)
-
-        if room_id in ROOM_CONNECTIONS and not ROOM_CONNECTIONS[room_id]:
-            del ROOM_CONNECTIONS[room_id]
-
-
 # Enterprise Security Headers Middleware
 @app.middleware("http")
 async def add_security_headers(request, call_next):
@@ -116,6 +65,7 @@ def init_db():
     c.execute("""
         CREATE TABLE IF NOT EXISTS telemetry (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id TEXT,
             location TEXT,
             timestamp TEXT,
             temperature REAL,
@@ -129,6 +79,15 @@ def init_db():
             raw_json TEXT,
             ingested_at TEXT
         )
+    """)
+    # Safely migrate existing DBs that don't yet have event_id
+    c.execute("PRAGMA table_info(telemetry)")
+    existing_cols = [col[1] for col in c.fetchall()]
+    if "event_id" not in existing_cols:
+        c.execute("ALTER TABLE telemetry ADD COLUMN event_id TEXT")
+    c.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_telemetry_event_id
+        ON telemetry(event_id) WHERE event_id IS NOT NULL
     """)
     c.execute("""
         CREATE TABLE IF NOT EXISTS retrain_jobs (
@@ -299,6 +258,7 @@ model_pipeline = AutoencoderRetrainingPipeline()
 # -----------------------------------------------------------------------------------------
 class WeatherPayload(BaseModel):
     # Support both "location" and "station", and both "temperature" and "temp"
+    event_id: Optional[str] = None
     location: Optional[str] = None
     station: Optional[str] = None
     timestamp: Optional[str] = None
@@ -311,6 +271,7 @@ class WeatherPayload(BaseModel):
     status: Optional[str] = None
     confidence: Optional[float] = None
     rootCause: Optional[str] = None
+    root_cause: Optional[str] = None
     decisionPath: Optional[List[str]] = None
     simulated: Optional[bool] = False
 
@@ -353,12 +314,10 @@ class RetrainRequest(BaseModel):
 # -----------------------------------------------------------------------------------------
 # API Endpoints
 # -----------------------------------------------------------------------------------------
-@app.post("/cloud/ingest", summary="Ingests live weather payloads from Receiver nodes")
-async def ingest_payload(payload: WeatherPayload):
-    """
-    Central Data Repository ingestion point.
-    Receives processed weather metrics or edge verdicts from Receiver nodes across Karnataka.
-    """
+class BatchIngestRequest(BaseModel):
+    records: List[WeatherPayload]
+
+def _insert_telemetry_row(cursor, payload: WeatherPayload) -> Dict[str, Any]:
     loc = payload.resolve_location()
     temp = payload.resolve_temp()
     press = payload.resolve_pressure()
@@ -367,29 +326,163 @@ async def ingest_payload(payload: WeatherPayload):
     recon_err = payload.resolve_error()
     status_str = payload.status or ("critical" if is_anom else "normal")
     confidence = payload.confidence if payload.confidence is not None else (0.95 if not is_anom else 0.88)
-    root = payload.rootCause or ("Reconstruction threshold breached" if is_anom else "Nominal")
+    root = payload.rootCause or payload.root_cause or ("Reconstruction threshold breached" if is_anom else "Nominal")
     ts = payload.timestamp or datetime.now(timezone.utc).isoformat()
     now_iso = datetime.now(timezone.utc).isoformat()
+    event_id = (payload.event_id or "").strip() or None
 
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("""
-        INSERT INTO telemetry 
-        (location, timestamp, temperature, pressure, humidity, is_anomaly, reconstruction_error, status, confidence, root_cause, raw_json, ingested_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (loc, ts, temp, press, hum, 1 if is_anom else 0, recon_err, status_str, confidence, root, payload.model_dump_json(), now_iso))
-    conn.commit()
-    ingested_id = c.lastrowid
-    conn.close()
+    cursor.execute("""
+        INSERT OR IGNORE INTO telemetry 
+        (event_id, location, timestamp, temperature, pressure, humidity, is_anomaly, reconstruction_error, status, confidence, root_cause, raw_json, ingested_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (event_id, loc, ts, temp, press, hum, 1 if is_anom else 0, recon_err, status_str, confidence, root, payload.model_dump_json(), now_iso))
+
+    duplicate = False
+    if cursor.rowcount == 0 and event_id:
+        duplicate = True
+        cursor.execute("SELECT id FROM telemetry WHERE event_id = ?", (event_id,))
+        row = cursor.fetchone()
+        ingested_id = row[0] if row else None
+    else:
+        ingested_id = cursor.lastrowid
 
     return {
-        "status": "success",
         "ingested_id": ingested_id,
         "location": loc,
         "is_anomaly": is_anom,
         "reconstruction_error": recon_err,
-        "cloud_timestamp": now_iso
+        "cloud_timestamp": now_iso,
+        "duplicate": duplicate
     }
+
+@app.post("/cloud/ingest", summary="Ingests live weather payloads from Sender or Receiver nodes")
+async def ingest_payload(payload: WeatherPayload):
+    """
+    Central Data Repository ingestion point.
+    Receives processed weather metrics or edge verdicts from Sender/Receiver nodes and persists to SQLite.
+    Deduplicates identical events when event_id is provided.
+    """
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        c = conn.cursor()
+        result = _insert_telemetry_row(c, payload)
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {"status": "success", **result}
+
+@app.post("/cloud/ingest/batch", summary="Ingests a batch of weather payloads (e.g. Excel upload) atomically")
+async def ingest_batch(req: BatchIngestRequest):
+    conn = sqlite3.connect(DB_FILE)
+    inserted = 0
+    duplicates = 0
+    try:
+        c = conn.cursor()
+        for item in req.records:
+            res = _insert_telemetry_row(c, item)
+            if res["duplicate"]:
+                duplicates += 1
+            else:
+                inserted += 1
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {
+        "status": "success",
+        "received": len(req.records),
+        "inserted_count": inserted,
+        "duplicate_count": duplicates
+    }
+
+@app.get("/cloud/telemetry", summary="Returns saved telemetry records from SQLite for table display and Excel export")
+async def get_all_telemetry(limit: int = 10000, station: Optional[str] = None, status: Optional[str] = None):
+    safe_limit = max(1, min(limit, 50000))
+    clauses = []
+    params: List[Any] = []
+
+    if station and station.upper() != "ALL":
+        clauses.append("location = ?")
+        params.append(station)
+    if status and status.upper() != "ALL":
+        if status.upper() == "ANOMALY":
+            clauses.append("is_anomaly = 1")
+        elif status.upper() == "NORMAL":
+            clauses.append("is_anomaly = 0")
+        else:
+            clauses.append("status = ?")
+            params.append(status.lower())
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        c = conn.cursor()
+        c.execute(f"""
+            SELECT id, event_id, location, timestamp, temperature, pressure, humidity,
+                   is_anomaly, reconstruction_error, status, confidence, root_cause, ingested_at
+            FROM telemetry
+            {where_sql}
+            ORDER BY id DESC
+            LIMIT ?
+        """, (*params, safe_limit))
+        rows = c.fetchall()
+    finally:
+        conn.close()
+
+    records = [
+        {
+            "id": r[0],
+            "event_id": r[1],
+            "location": r[2],
+            "timestamp": r[3],
+            "temperature": r[4],
+            "pressure": r[5],
+            "humidity": r[6],
+            "is_anomaly": bool(r[7]),
+            "reconstruction_error": r[8],
+            "status": r[9],
+            "confidence": r[10],
+            "root_cause": r[11],
+            "ingested_at": r[12],
+            "threshold": model_pipeline.reconstruction_threshold,
+            "model_version": model_pipeline.model_version
+        }
+        for r in rows
+    ]
+    return {"count": len(records), "records": records}
+
+@app.get("/cloud/export", summary="Exports all saved telemetry records as a downloadable CSV file")
+async def export_telemetry_csv(station: Optional[str] = None, status: Optional[str] = None):
+    import csv
+    import io
+    from fastapi.responses import StreamingResponse
+
+    data = await get_all_telemetry(limit=50000, station=station, status=status)
+    records = data["records"]
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([
+        "id", "event_id", "timestamp", "location", "temperature_c", "pressure_hpa",
+        "humidity_pct", "is_anomaly", "status", "confidence", "reconstruction_error",
+        "threshold", "root_cause", "ingested_at"
+    ])
+    for r in records:
+        writer.writerow([
+            r["id"], r["event_id"] or "", r["timestamp"] or "", r["location"],
+            r["temperature"], r["pressure"], r["humidity"], 1 if r["is_anomaly"] else 0,
+            r["status"], r["confidence"], r["reconstruction_error"], r["threshold"],
+            r["root_cause"], r["ingested_at"]
+        ])
+
+    buf.seek(0)
+    filename = f"skyguard_cloud_telemetry_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.csv"
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+    )
 
 @app.get("/cloud/analytics", summary="Aggregated spatial and temporal analytics for IMD portal")
 async def get_analytics():
@@ -477,10 +570,10 @@ async def get_analytics():
                 "root_cause": "Awaiting Transmission"
             }
 
-    # Recent transmissions for the streaming table (last 25)
+    # Recent transmissions for the streaming table (last 100)
     c.execute("""
-        SELECT id, location, timestamp, temperature, pressure, humidity, is_anomaly, reconstruction_error, status, root_cause, ingested_at
-        FROM telemetry ORDER BY id DESC LIMIT 25
+        SELECT id, location, timestamp, temperature, pressure, humidity, is_anomaly, reconstruction_error, status, root_cause, ingested_at, confidence
+        FROM telemetry ORDER BY id DESC LIMIT 100
     """)
     recent_logs = [
         {
@@ -494,7 +587,10 @@ async def get_analytics():
             "reconstruction_error": r[7],
             "status": r[8],
             "root_cause": r[9],
-            "ingested_at": r[10]
+            "ingested_at": r[10],
+            "confidence": r[11],
+            "threshold": model_pipeline.reconstruction_threshold,
+            "model_version": model_pipeline.model_version
         }
         for r in c.fetchall()
     ]
@@ -657,10 +753,6 @@ async def contact_form_submit(payload: ContactPayload):
     if payload.b_honeypot:
         return {"status": "success", "detail": "Message received"}
     return {"status": "success", "detail": "Feedback recorded successfully"}
-
-# -----------------------------------------------------------------------------------------
-# SKYGUARD CROSS-DEVICE COMMUNICATION RELAY
-# -----------------------------------------------------------------------------------------
 
 # -----------------------------------------------------------------------------------------
 # Static Files & Dashboard UI Mounting

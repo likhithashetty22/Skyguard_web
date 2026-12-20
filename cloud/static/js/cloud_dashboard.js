@@ -2,7 +2,16 @@
 // SkyGuard AI — IMD Simulation Cloud Command Center Logic
 // Handles live analytics polling, Karnataka Leaflet visualization, stream table rendering, and continuous retraining execution.
 
-const API_BASE = window.location.origin; // e.g. http://localhost:8000
+function getApiBase() {
+  const { protocol, hostname, port, origin } = window.location;
+  if (protocol === 'file:') return 'http://localhost:8000';
+  if ((hostname === 'localhost' || hostname === '127.0.0.1') && port && port !== '8000') {
+    return `http://${hostname}:8000`;
+  }
+  return origin;
+}
+
+const API_BASE = getApiBase();
 
 // Karnataka AWS Stations Metadata
 const STATIONS_META = {
@@ -397,7 +406,7 @@ function renderFilteredTable() {
   }
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="9" class="text-center py-4 text-muted">No telemetry records match the current filter.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" class="text-center py-4 text-muted">No telemetry records match the current filter.</td></tr>`;
     return;
   }
 
@@ -408,12 +417,12 @@ function renderFilteredTable() {
 
     const timeStr = r.timestamp ? formatTimestamp(r.timestamp) : '--:--:--';
     const loc = r.location || r.station || 'Unknown';
-    const temp = Number(r.temperature || r.temp || 0).toFixed(1);
-    const press = Number(r.pressure || 0).toFixed(1);
-    const hum = Number(r.humidity || 0).toFixed(0);
+    const temp = Number(r.temperature ?? r.temp ?? 0).toFixed(1);
+    const press = Number(r.pressure ?? 0).toFixed(1);
+    const hum = Number(r.humidity ?? 0).toFixed(0);
     const isAnomaly = !!r.is_anomaly;
-    const mse = Number(r.reconstruction_error || 0).toFixed(4);
-    const modelTag = r.model_version || 'Edge Autoencoder';
+    const mse = Number(r.reconstruction_error ?? 0).toFixed(4);
+    const thresh = Number(r.threshold ?? 0.0485).toFixed(4);
 
     tr.innerHTML = `
       <td class="font-mono text-muted">${timeStr}</td>
@@ -423,12 +432,11 @@ function renderFilteredTable() {
       <td>${hum} %</td>
       <td>
         <span class="badge ${isAnomaly ? 'badge-critical' : 'badge-normal'}">
-          ${isAnomaly ? '⚠️ Anomaly' : '✅ Nominal'}
+          ${isAnomaly ? 'Anomaly' : 'Nominal'}
         </span>
       </td>
       <td class="font-mono text-cyan">${mse}</td>
-      <td class="font-mono text-muted">0.0250</td>
-      <td><span class="code-inline">${modelTag}</span></td>
+      <td class="font-mono text-muted">${thresh}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -582,15 +590,36 @@ function bindUIEvents() {
     });
   }
 
-  const btnExport = document.getElementById('btn-export-csv');
-  if (btnExport) {
-    btnExport.addEventListener('click', exportCSV);
+  const btnExportCsv = document.getElementById('btn-export-csv');
+  if (btnExportCsv) {
+    btnExportCsv.addEventListener('click', exportCSV);
   }
+
+  const btnExportExcel = document.getElementById('btn-export-excel');
+  if (btnExportExcel) {
+    btnExportExcel.addEventListener('click', exportExcel);
+  }
+
+  const btnExportExcelHeader = document.getElementById('btn-export-excel-header');
+  if (btnExportExcelHeader) {
+    btnExportExcelHeader.addEventListener('click', exportExcel);
+  }
+
+  const btnAutoArchive = document.getElementById('btn-trigger-auto-archive');
+  if (btnAutoArchive) {
+    btnAutoArchive.addEventListener('click', exportExcel);
+  }
+
+  window.SkyGuardCloudExport = {
+    fetchAllSavedRecords,
+    exportExcel,
+    exportCSV
+  };
 
   const btnOta = document.getElementById('btn-mock-ota');
   if (btnOta) {
     btnOta.addEventListener('click', () => {
-      btnOta.textContent = '✅ Deployed to Edge Nodes';
+      btnOta.textContent = 'Deployed to Edge Nodes';
       btnOta.style.borderColor = '#10b981';
       btnOta.style.color = '#10b981';
       setTimeout(() => {
@@ -602,36 +631,84 @@ function bindUIEvents() {
   }
 }
 
-function exportCSV() {
-  if (!rawRecentLogs || rawRecentLogs.length === 0) {
-    alert('No telemetry records available to export.');
+async function fetchAllSavedRecords() {
+  try {
+    const res = await fetch(`${API_BASE}/cloud/telemetry?limit=50000`);
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.records)) {
+        return data.records;
+      }
+    }
+  } catch (err) {
+    console.warn('Could not fetch full telemetry from cloud backend, falling back to loaded view:', err.message);
+  }
+  return Array.isArray(rawRecentLogs) ? rawRecentLogs : [];
+}
+
+function formatRecordsForSheet(records) {
+  return records.map(r => ({
+    ID: r.id ?? '',
+    Event_ID: r.event_id ?? '',
+    Timestamp: r.timestamp ?? '',
+    Station: r.location || r.station || '',
+    Temperature_C: r.temperature ?? r.temp ?? '',
+    Pressure_hPa: r.pressure ?? '',
+    Humidity_Pct: r.humidity ?? '',
+    Is_Anomaly: r.is_anomaly ? 'YES' : 'NO',
+    Status: r.status ?? (r.is_anomaly ? 'critical' : 'normal'),
+    Confidence: r.confidence ?? '',
+    Reconstruction_MSE: r.reconstruction_error ?? '',
+    Rejection_Threshold: r.threshold ?? '',
+    Root_Cause: r.root_cause ?? '',
+    Ingested_At: r.ingested_at ?? ''
+  }));
+}
+
+async function exportExcel() {
+  const records = await fetchAllSavedRecords();
+  if (!records.length) {
+    alert('No saved cloud telemetry records available to export yet. Start the Cloud server (start_all.bat) and send data from Sender/Receiver.');
     return;
   }
 
-  const headers = ['id', 'timestamp', 'station', 'temperature', 'pressure', 'humidity', 'is_anomaly', 'reconstruction_error', 'model_version'];
+  const sheetRows = formatRecordsForSheet(records);
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const filename = `SkyGuard_Cloud_Telemetry_${stamp}.xlsx`;
+
+  if (typeof XLSX !== 'undefined') {
+    const ws = XLSX.utils.json_to_sheet(sheetRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Cloud Telemetry');
+    XLSX.writeFile(wb, filename);
+  } else {
+    exportCSV();
+  }
+}
+
+async function exportCSV() {
+  const records = await fetchAllSavedRecords();
+  if (!records.length) {
+    alert('No saved cloud telemetry records available to export yet.');
+    return;
+  }
+
+  const sheetRows = formatRecordsForSheet(records);
+  const headers = Object.keys(sheetRows[0]);
   const csvRows = [headers.join(',')];
 
-  rawRecentLogs.forEach(r => {
-    const row = [
-      r.id || '',
-      `"${r.timestamp || ''}"`,
-      `"${r.location || r.station || ''}"`,
-      r.temperature || r.temp || 0,
-      r.pressure || 0,
-      r.humidity || 0,
-      r.is_anomaly ? 1 : 0,
-      r.reconstruction_error || 0,
-      `"${r.model_version || ''}"`
-    ];
-    csvRows.push(row.join(','));
+  sheetRows.forEach(row => {
+    csvRows.push(headers.map(h => `"${String(row[h]).replace(/"/g, '""')}"`).join(','));
   });
 
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.setAttribute('href', url);
-  link.setAttribute('download', `skyguard_telemetry_${Date.now()}.csv`);
+  link.setAttribute('download', `SkyGuard_Cloud_Telemetry_${stamp}.csv`);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }

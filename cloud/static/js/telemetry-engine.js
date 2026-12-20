@@ -124,17 +124,10 @@
 
   // -----------------------------------------------------------------------------------------
   // 2. SheetJS Dynamic Spreadsheet Engine (.xlsx & .csv)
+  // Export buttons are owned by cloud_dashboard.js so they always export real saved cloud DB rows.
   // -----------------------------------------------------------------------------------------
   function bindExportEvents() {
-    const btnExcelHeader = document.getElementById('btn-export-excel-header');
-    const btnExcelSection = document.getElementById('btn-export-excel');
-    const btnCsvSection = document.getElementById('btn-export-csv');
-    const btnAutoArchive = document.getElementById('btn-trigger-auto-archive');
-
-    if (btnExcelHeader) btnExcelHeader.addEventListener('click', () => exportSessionData('xlsx'));
-    if (btnExcelSection) btnExcelSection.addEventListener('click', () => exportSessionData('xlsx'));
-    if (btnCsvSection) btnCsvSection.addEventListener('click', () => exportSessionData('csv'));
-    if (btnAutoArchive) btnAutoArchive.addEventListener('click', generate24HourAutoArchive);
+    // Delegated to cloud_dashboard.js (window.SkyGuardCloudExport)
   }
 
   function exportSessionData(format = 'xlsx') {
@@ -188,12 +181,9 @@
     emergencyTriggered = true;
 
     showToast(`CRITICAL TELEMETRY BREACH - RSSI: ${rssi} dBm | Latency: ${latency} ms`, 'error');
-    appendTerminalAuditLog('WARN', `Threshold breach detected (RSSI < -85 dBm or Latency > 150 ms). Triggering Emergency Data Dump.`);
+    appendTerminalAuditLog('WARN', `Threshold breach detected (RSSI < -85 dBm or Latency > 150 ms).`);
 
-    setTimeout(() => {
-      exportSessionData('xlsx');
-      setTimeout(() => { emergencyTriggered = false; }, 30000);
-    }, 1000);
+    setTimeout(() => { emergencyTriggered = false; }, 30000);
   }
 
   function generate24HourAutoArchive() {

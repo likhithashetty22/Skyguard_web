@@ -1,9 +1,81 @@
 // sender/js/sender.js
 // Main logic for Sender Console across all three tabs
 
-import { send, onReceive } from './transport.js';
+import { send } from './transport.js';
 import { loadStations, loadStationData, DEFAULT_STATIONS } from './stations-data.js';
 import { runEdgeInference } from '../../shared/edge-inference.js';
+
+// Smart Cloud API base: same origin on FastAPI/Render, fallback to localhost:8000 on static dev ports
+function getCloudApiBase() {
+  const { protocol, hostname, port, origin } = window.location;
+  if (protocol === 'file:') return 'http://localhost:8000';
+  if ((hostname === 'localhost' || hostname === '127.0.0.1') && port && port !== '8000') {
+    return `http://${hostname}:8000`;
+  }
+  return origin;
+}
+
+const CLOUD_API_BASE = getCloudApiBase();
+
+function createEventId(prefix = 'evt') {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function saveRecordToCloud(payload) {
+  try {
+    const res = await fetch(`${CLOUD_API_BASE}/cloud/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        event_id: payload.event_id,
+        location: payload.station,
+        timestamp: payload.timestamp,
+        temperature: payload.temp,
+        humidity: payload.humidity,
+        pressure: payload.pressure,
+        is_anomaly: payload.status ? payload.status !== 'normal' : false,
+        status: payload.status || 'normal',
+        confidence: payload.confidence,
+        rootCause: payload.rootCause,
+        decisionPath: payload.decisionPath,
+        simulated: !!payload.simulated
+      })
+    });
+    return res.ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function saveBatchToCloud(rows) {
+  try {
+    const records = rows.map(r => ({
+      event_id: r.event_id,
+      location: r.station,
+      timestamp: r.timestamp,
+      temperature: r.temp,
+      humidity: r.humidity,
+      pressure: r.pressure,
+      is_anomaly: r.status ? r.status !== 'normal' : false,
+      status: r.status,
+      confidence: r.confidence,
+      rootCause: r.rootCause,
+      simulated: !!r.simulated
+    }));
+    const res = await fetch(`${CLOUD_API_BASE}/cloud/ingest/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ records })
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (_) {
+    return null;
+  }
+}
 
 // Toast Notification Helper
 export function showToast(message, type = 'info') {
@@ -27,117 +99,46 @@ export function showToast(message, type = 'info') {
 // -------------------------------------------------------------
 // TAB 1: Connection & Handshake (index.html)
 // -------------------------------------------------------------
-
 export function initConnectionView() {
   const statusDot = document.getElementById('status-dot');
   const statusText = document.getElementById('status-text');
   const pingBtn = document.getElementById('btn-ping');
   const logTerminal = document.getElementById('sender-log');
-  const messageInput = document.getElementById('message-input');
-  const sendMessageBtn = document.getElementById('btn-send-message');
-  const messagesPanel = document.getElementById('sender-messages');
 
-  function appendLog(target, text) {
-    if (!target) return;
+  // Verify BroadcastChannel readiness
+  if (statusDot) {
+    statusDot.classList.add('connected');
+  }
+  if (statusText) {
+    statusText.textContent = 'BroadcastChannel Ready (skyguard)';
+  }
 
+  function appendLog(text) {
+    if (!logTerminal) return;
     const line = document.createElement('div');
     line.className = 'log-entry';
-
-    const time = document.createElement('span');
-    time.className = 'log-time';
-    time.textContent = `[${new Date().toLocaleTimeString()}] `;
-
-    const content = document.createElement('span');
-    content.textContent = text;
-
-    line.append(time, content);
-    target.appendChild(line);
-    target.scrollTop = target.scrollHeight;
+    const timeStr = new Date().toLocaleTimeString();
+    line.innerHTML = `<span class="log-time">[${timeStr}]</span> ${text}`;
+    logTerminal.appendChild(line);
+    logTerminal.scrollTop = logTerminal.scrollHeight;
   }
 
-  function setConnectionStatus(connected) {
-    if (statusDot) {
-      statusDot.classList.toggle('connected', connected);
-    }
-    if (statusText) {
-      statusText.textContent = connected
-        ? 'Connected to SkyGuard Server'
-        : 'Reconnecting to SkyGuard Server...';
-    }
-  }
-
-  appendLog(logTerminal, 'Sender initialized. Connecting to SkyGuard server...');
-
-  onReceive((payload) => {
-    if (!payload) return;
-
-    if (payload.type === 'system') {
-      if (payload.event === 'connected') {
-        setConnectionStatus(true);
-        appendLog(logTerminal, `Connected to room: ${payload.room}`);
-      } else if (payload.event === 'disconnected') {
-        setConnectionStatus(false);
-        appendLog(logTerminal, 'Server connection lost. Reconnecting...');
-      }
-      return;
-    }
-
-    if (payload.type === 'ping-ack') {
-      const sentAt = payload.replyTo ? Date.parse(payload.replyTo) : NaN;
-      const latency = Number.isFinite(sentAt)
-        ? Math.max(0, Date.now() - sentAt)
-        : null;
-
-      appendLog(
-        logTerminal,
-        `Receiver acknowledgement received${latency !== null ? ` • round trip ${latency} ms` : ''}.`
-      );
-      return;
-    }
-
-    if (payload.type === 'chat-message') {
-      appendLog(
-        messagesPanel,
-        `${payload.station || 'Receiver'}: ${payload.message || ''}`
-      );
-    }
-  });
+  appendLog('SkyGuard AI Sender transport initialized.');
 
   if (pingBtn) {
     pingBtn.addEventListener('click', () => {
-      const timestamp = new Date().toISOString();
-
-      send({
+      const pingPayload = {
         type: 'ping',
         station: 'SENDER_NODE',
-        timestamp,
+        timestamp: new Date().toISOString(),
         message: 'Ping from SkyGuard Sender'
-      });
-
-      appendLog(logTerminal, 'Ping sent. Waiting for receiver acknowledgement...');
+      };
+      send(pingPayload);
+      appendLog(`Ping sent: ${JSON.stringify(pingPayload)}`);
+      showToast('Test ping dispatched to receiver', 'success');
     });
-  }
-
-  function sendChatMessage() {
-    const message = messageInput?.value.trim();
-    if (!message) return;
-
-    send({
-      type: 'chat-message',
-      station: 'SENDER_NODE',
-      timestamp: new Date().toISOString(),
-      message
-    });
-
-    appendLog(messagesPanel, `You: ${message}`);
-    messageInput.value = '';
-  }
-
-  if (sendMessageBtn) {
-    sendMessageBtn.addEventListener('click', sendChatMessage);
   }
 }
-
 
 // -------------------------------------------------------------
 // TAB 2: Karnataka Map & Controls (stations.html)
@@ -181,10 +182,14 @@ export async function initMapView() {
         // Simulated Virtual ESP32 TinyML edge inference
         const edgeJudgment = await runEdgeInference(rawReading);
 
-        // Edge transmission schema: transmit edge judgment without raw sensor values
+        // Include event_id + actual sensor readings so Cloud saves real inputs cleanly and deduplicates
         const payload = {
+          event_id: createEventId('send'),
           station: s.name,
           timestamp: new Date().toISOString(),
+          temp: Number(rawReading.temp),
+          humidity: Number(rawReading.humidity),
+          pressure: Number(rawReading.pressure),
           status: edgeJudgment.status,
           confidence: edgeJudgment.confidence,
           rootCause: edgeJudgment.rootCause,
@@ -193,10 +198,11 @@ export async function initMapView() {
         };
 
         send(payload);
+        await saveRecordToCloud(payload);
         sentCount++;
       }
 
-      showToast(`Transmitted edge judgments for all ${sentCount} stations.`, 'success');
+      showToast(`Saved & transmitted data for all ${sentCount} stations.`, 'success');
       btnSendData.disabled = false;
     });
   }
@@ -242,10 +248,14 @@ export async function initMapView() {
       // Run on-device Virtual ESP32 TinyML edge inference
       const edgeJudgment = await runEdgeInference(rawReading);
 
-      // Transmit judgment payload only (no raw sensor metrics)
+      // Include event_id + actual sensor readings so Cloud saves real inputs cleanly and deduplicates
       const payload = {
+        event_id: createEventId('sim'),
         station: s.name,
         timestamp: new Date().toISOString(),
+        temp: Number(rawReading.temp),
+        humidity: Number(rawReading.humidity),
+        pressure: Number(rawReading.pressure),
         status: edgeJudgment.status,
         confidence: edgeJudgment.confidence,
         rootCause: edgeJudgment.rootCause,
@@ -254,6 +264,7 @@ export async function initMapView() {
       };
 
       send(payload);
+      await saveRecordToCloud(payload);
       showToast(`⚠️ Virtual ESP32 detected ${edgeJudgment.status.toUpperCase()} for ${s.name} (${chosenType})`, edgeJudgment.status === 'critical' ? 'danger' : 'warning');
     });
   }
@@ -466,6 +477,7 @@ export async function initStationDetailView() {
           }
 
           return {
+            event_id: createEventId('xlsx'),
             station: stationName,
             timestamp: timestamp,
             temp: isNaN(tempVal) ? 22.0 : tempVal,
@@ -483,7 +495,13 @@ export async function initStationDetailView() {
         };
 
         send(batchPayload);
-        showToast(`Parsed and dispatched ${parsedRows.length} rows from ${file.name} to receiver!`, 'success');
+        saveBatchToCloud(parsedRows).then((result) => {
+          if (result) {
+            showToast(`Saved ${result.inserted_count} row(s) from ${file.name} to Cloud!`, 'success');
+          } else {
+            showToast(`Dispatched ${parsedRows.length} rows from ${file.name} to receiver (Cloud offline — queued).`, 'warning');
+          }
+        });
 
       } catch (err) {
         console.error('Error parsing Excel spreadsheet:', err);

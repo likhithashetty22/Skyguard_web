@@ -3,18 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SkyGuard AI — Receiver Console (Anomaly Detection Dashboard)</title>
+  <title>SkyGuard AI |Receiver Console</title>
   <link rel="stylesheet" href="css/theme.css">
   <link rel="stylesheet" href="css/receiver.css">
 </head>
 <body>
-
-<iframe
-  id="sky-background-frame"
-  src="bgsky.html"
-  title="Animated sky background"
-  aria-hidden="true">
-</iframe>
+<div id="canvas-container" aria-hidden="true">
+  <canvas id="skyCanvas"></canvas>
+</div>
 
   <!-- App Header & Navigation Tabs -->
   <header class="app-header">
@@ -37,7 +33,7 @@
         <a href="map.html" class="nav-tab">
           India Map View
         </a>
-        <a href="http://localhost:8000" target="_blank" class="nav-tab" style="color: #38bdf8; border-color: rgba(56, 189, 248, 0.3);">
+        <a href="http://localhost:8000" target="_blank" class="nav-tab">
           Cloud Portal ↗
         </a>
       </nav>
@@ -45,37 +41,13 @@
       <div class="connection-badge" style="display: flex; align-items: center; gap: 0.6rem;">
         <span class="status-dot connected"></span>
         <span>Edge Active</span>
-        <span id="cloud-sync-badge" class="badge badge-cloud-offline" style="font-size: 0.72rem; padding: 2px 7px; border-radius: 4px; background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.3); color: #38bdf8;">Cloud: Checking...</span>
+        <span id="cloud-sync-badge" class="badge badge-cloud-offline" style="font-size: 0.72rem; padding: 2px 7px; border-radius: 4px; background: #0a192f; border: 1px solid #0a192f; color: #38e8ff;">Cloud: Checking...</span>
       </div>
     </div>
   </header>
 
   <!-- Main View -->
   <main class="app-main">
-    <!-- Hardware Control & Command Panel -->
-    <div class="card" style="margin-bottom: 1.5rem; background: var(--bg-surface-elevated); border: 1px solid var(--border-medium);">
-      <div class="card-header" style="margin-bottom: 0.75rem;">
-        <div>
-          <h2 class="card-title" style="font-size: 1.1rem;">Hardware Command & Control Panel</h2>
-          <p class="card-description">Configure edge telemetry sampling rates, remote logging relays, and trigger immediate hardware data dumps.</p>
-        </div>
-        <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
-          <div style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem;">
-            <span>Sampling Frequency:</span>
-            <button id="btn-sample-1hz" class="btn btn-outline btn-sm active" style="font-size: 0.75rem;">1 Hz</button>
-            <button id="btn-sample-10hz" class="btn btn-outline btn-sm" style="font-size: 0.75rem;">10 Hz</button>
-          </div>
-          <div style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem;">
-            <span>Remote Logging:</span>
-            <button id="btn-toggle-logging" class="btn btn-outline btn-sm active" style="font-size: 0.75rem;">Enabled</button>
-          </div>
-          <button id="btn-manual-dump" class="btn btn-primary btn-sm" style="font-size: 0.75rem;">
-            Force Telemetry Dump
-          </button>
-        </div>
-      </div>
-    </div>
-
     <!-- Metrics Summary Chips -->
     <div class="metrics-grid">
       <div class="metric-card">
@@ -101,7 +73,6 @@
       <div class="card-header">
         <div>
           <h2 class="card-title">Real-Time Weather Station Anomaly Stream</h2>
-          <p class="card-description">Telemetry evaluated client-side via pure threshold & spike rules. Click any flagged row to open diagnostic details.</p>
         </div>
 
         <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
@@ -138,7 +109,6 @@
             <tr id="empty-table-placeholder">
               <td colspan="7" style="text-align: center; padding: 3rem; color: var(--text-muted);">
                 Waiting for weather station transmissions...<br>
-                <span style="font-size: 0.8rem;">(Click "Send Data" or "Simulate Anomaly" in the Sender tab to stream readings)</span>
               </td>
             </tr>
           </tbody>
@@ -185,9 +155,6 @@
         <div id="panel-root-cause" class="root-cause-banner">
           temp out_of_range, pressure spike
         </div>
-        <p style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.5rem;">
-          Evaluated via client-side threshold limits and asymmetric diurnal drift algorithms.
-        </p>
       </div>
 
       <!-- Sensor Telemetry Snapshot -->
@@ -215,19 +182,7 @@
         <ul id="panel-decision-list" class="flags-list">
           <li class="flag-item">Awaiting tree trace...</li>
         </ul>
-        <p style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.5rem;">
-          Traces comparisons through shallow decision tree distilled from offline Isolation Forest teacher model.
-        </p>
       </div>
-
-      <!-- Flagged Violations Breakdown -->
-      <div class="detail-section">
-        <div class="detail-section-title">Rule Layer & Violation Flags</div>
-        <ul id="panel-flags-list" class="flags-list">
-          <li class="flag-item">Scanning...</li>
-        </ul>
-      </div>
-    </div>
 
     <!-- Side Panel Actions -->
     <div class="side-panel-footer">
@@ -240,6 +195,7 @@
     </div>
   </aside>
 
+  <script src="../shared/bgsky.js"></script>
   <script type="module">
     import { initDashboardView } from './js/receiver.js';
     function boot() {

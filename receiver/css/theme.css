@@ -8,17 +8,30 @@
   --app-title: "SkyGuard AI — Anomaly Monitoring Console";
   --app-subtitle: "AWS Weather Station Telemetry Network | Edge AI Hub";
   
-  /* Color Palette - Receiver (Deep IMD Navy / Indigo Theme) */
-  --bg-app: #090d16;
-  --bg-surface: #111827;
-  --bg-surface-elevated: #1f2937;
-  --bg-surface-panel: #172033;
-  --bg-surface-subtle: rgba(31, 41, 55, 0.6);
+  /* Color Palette - Receiver (Pixel Sky + Dark Navy Outline Theme) */
+  --bg-app: #6192DB;
+  --bg-surface: rgba(15, 29, 56, 0.84);
+  --bg-surface-elevated: rgba(24, 43, 79, 0.9);
+  --bg-surface-panel: rgba(15, 29, 56, 0.94);
+  --bg-surface-subtle: rgba(24, 43, 79, 0.65);
+
+  --navy-outline: #0a192f;
+  --btn-text-dark: #0a192f;
+  --btn-primary-bg: #38e8ff;
+  --btn-primary-hover: #7ff2ff;
+  --btn-accent-bg: #ffe033;
+  --btn-accent-hover: #ffea6b;
+  --btn-outline-bg: #e8f4ff;
+  --btn-outline-hover: #cfe7ff;
+  --btn-danger-bg: #ff5c6c;
+  --btn-danger-hover: #ff7b88;
+  --btn-success-bg: #34e89e;
+  --btn-success-hover: #64f0b7;
   
-  --brand-primary: #6366f1;
-  --brand-primary-hover: #4f46e5;
-  --brand-accent: #818cf8;
-  --brand-glow: rgba(99, 102, 241, 0.25);
+  --brand-primary: #38e8ff;
+  --brand-primary-hover: #7ff2ff;
+  --brand-accent: #7dd3fc;
+  --brand-glow: rgba(56, 232, 255, 0.3);
   
   /* Anomaly Severity Status Colors */
   --status-normal: #10b981;
@@ -38,14 +51,14 @@
   
   /* Text Colors */
   --text-main: #f9fafb;
-  --text-muted: #9ca3af;
-  --text-subtle: #6b7280;
-  --text-inverse: #090d16;
+  --text-muted: #cbd5e1;
+  --text-subtle: #94a3b8;
+  --text-inverse: #0a192f;
   
   /* Borders & Dividers */
-  --border-subtle: #1f2937;
-  --border-medium: #374151;
-  --border-highlight: #6366f1;
+  --border-subtle: #0a192f;
+  --border-medium: #0a192f;
+  --border-highlight: #38e8ff;
   
   /* Typography */
   --font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;

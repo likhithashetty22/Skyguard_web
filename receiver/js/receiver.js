@@ -2,7 +2,7 @@
 // Receiver Application Logic: Ingestion, Anomaly Rule Execution, Unified Rendering & Side Panel
 // Features persistent localStorage state across tab navigations so pings and telemetry never vanish!
 
-import { onReceive, send } from './transport.js';
+import { onReceive } from './transport.js';
 import { checkAnomaly, mergeVerdicts } from './anomaly-rules.js';
 import { updateStation } from './station-registry.js';
 
@@ -12,57 +12,158 @@ const TELEMETRY_STORAGE_KEY = 'skyguard_telemetry_history_v1';
 const PINGS_STORAGE_KEY = 'skyguard_pings_history_v1';
 
 const MAX_STORED_ITEMS = 100;
-const CLOUD_INGEST_URL = '/cloud/ingest';
+const PENDING_CLOUD_QUEUE_KEY = 'skyguard_cloud_pending_queue_v1';
+
+function getCloudApiBase() {
+  const { protocol, hostname, port, origin } = window.location;
+  if (protocol === 'file:') return 'http://localhost:8000';
+  if ((hostname === 'localhost' || hostname === '127.0.0.1') && port && port !== '8000') {
+    return `http://${hostname}:8000`;
+  }
+  return origin;
+}
+
+const CLOUD_API_BASE = getCloudApiBase();
+const CLOUD_INGEST_URL = `${CLOUD_API_BASE}/cloud/ingest`;
+const CLOUD_BATCH_URL = `${CLOUD_API_BASE}/cloud/ingest/batch`;
+
+function loadPendingQueue() {
+  try {
+    const raw = localStorage.getItem(PENDING_CLOUD_QUEUE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function savePendingQueue(queue) {
+  try {
+    localStorage.setItem(PENDING_CLOUD_QUEUE_KEY, JSON.stringify(queue.slice(-500)));
+  } catch (_) {}
+}
+
+function enqueuePendingPayload(cloudPayload) {
+  const queue = loadPendingQueue();
+  if (cloudPayload.event_id && queue.some(q => q.event_id === cloudPayload.event_id)) return;
+  queue.push(cloudPayload);
+  savePendingQueue(queue);
+}
+
+let isFlushingQueue = false;
+async function flushPendingCloudQueue() {
+  if (isFlushingQueue) return;
+  const queue = loadPendingQueue();
+  if (!queue.length) return;
+
+  isFlushingQueue = true;
+  try {
+    const res = await fetch(CLOUD_BATCH_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ records: queue })
+    });
+    if (res.ok) {
+      savePendingQueue([]);
+      updateCloudSyncBadge(true, 0);
+    } else {
+      updateCloudSyncBadge(false, queue.length);
+    }
+  } catch (_) {
+    updateCloudSyncBadge(false, queue.length);
+  } finally {
+    isFlushingQueue = false;
+  }
+}
+
+function buildCloudPayload(reading, evalResult) {
+  const isAnomaly = evalResult ? (evalResult.status !== 'normal') : (reading.status && reading.status !== 'normal');
+  const tempVal = reading.temp != null ? Number(reading.temp) : (reading.temperature != null ? Number(reading.temperature) : 23.5);
+  const pressVal = reading.pressure != null ? Number(reading.pressure) : 1012.0;
+  const humVal = reading.humidity != null ? Number(reading.humidity) : 80.0;
+  return {
+    event_id: reading.event_id || `rx-${reading.station}-${reading.timestamp || Date.now()}`,
+    location: reading.station,
+    timestamp: reading.timestamp || new Date().toISOString(),
+    temperature: tempVal,
+    pressure: pressVal,
+    humidity: humVal,
+    is_anomaly: isAnomaly,
+    reconstruction_error: reading.reconstruction_error != null
+      ? Number(reading.reconstruction_error)
+      : (isAnomaly ? 0.088 : 0.015),
+    status: evalResult?.status || reading.status || 'normal',
+    confidence: evalResult?.confidence ?? reading.confidence ?? 0.95,
+    rootCause: evalResult?.rootCause || reading.rootCause || (isAnomaly ? 'Threshold exceeded' : 'Nominal'),
+    decisionPath: evalResult?.decisionPath || reading.decisionPath || [],
+    simulated: !!reading.simulated
+  };
+}
 
 // Cloud Upstream Relay (Edge ESP32 / Receiver -> IMD Cloud Central)
 export async function forwardToCloud(reading, evalResult) {
   if (!reading || !reading.station) return;
+  const cloudPayload = buildCloudPayload(reading, evalResult);
   try {
-    const isAnomaly = evalResult ? (evalResult.status !== 'normal') : (reading.status && reading.status !== 'normal');
-    const cloudPayload = {
-      location: reading.station,
-      timestamp: reading.timestamp || new Date().toISOString(),
-      temperature: reading.temp != null ? Number(reading.temp) : (reading.temperature != null ? Number(reading.temperature) : 23.5),
-      pressure: reading.pressure != null ? Number(reading.pressure) : 1012.0,
-      humidity: reading.humidity != null ? Number(reading.humidity) : 80.0,
-      is_anomaly: isAnomaly,
-      reconstruction_error: reading.reconstruction_error != null
-        ? Number(reading.reconstruction_error)
-        : (isAnomaly ? 0.088 : 0.015),
-      status: evalResult?.status || reading.status || 'normal',
-      confidence: evalResult?.confidence ?? reading.confidence ?? 0.95,
-      rootCause: evalResult?.rootCause || reading.rootCause || (isAnomaly ? 'Threshold exceeded' : 'Nominal'),
-      decisionPath: evalResult?.decisionPath || reading.decisionPath || [],
-      simulated: !!reading.simulated
-    };
-
     const res = await fetch(CLOUD_INGEST_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(cloudPayload)
     });
 
-    updateCloudSyncBadge(res.ok);
+    if (res.ok) {
+      updateCloudSyncBadge(true, loadPendingQueue().length);
+      flushPendingCloudQueue();
+    } else {
+      enqueuePendingPayload(cloudPayload);
+      updateCloudSyncBadge(false, loadPendingQueue().length);
+    }
   } catch (_) {
-    updateCloudSyncBadge(false);
+    enqueuePendingPayload(cloudPayload);
+    updateCloudSyncBadge(false, loadPendingQueue().length);
   }
 }
 
-function updateCloudSyncBadge(isOnline) {
+export async function forwardBatchToCloud(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return;
+  const records = rows
+    .filter(r => r && r.station)
+    .map(r => buildCloudPayload(r, checkAnomaly(r)));
+  if (!records.length) return;
+
+  try {
+    const res = await fetch(CLOUD_BATCH_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ records })
+    });
+    if (res.ok) {
+      updateCloudSyncBadge(true, loadPendingQueue().length);
+      flushPendingCloudQueue();
+    } else {
+      records.forEach(enqueuePendingPayload);
+      updateCloudSyncBadge(false, loadPendingQueue().length);
+    }
+  } catch (_) {
+    records.forEach(enqueuePendingPayload);
+    updateCloudSyncBadge(false, loadPendingQueue().length);
+  }
+}
+
+function updateCloudSyncBadge(isOnline, queuedCount = 0) {
   const badge = document.getElementById('cloud-sync-badge');
   if (!badge) return;
   if (isOnline) {
     badge.className = 'badge badge-cloud-online';
-    badge.textContent = '☁️ Cloud Sync: Active (:8000)';
-    badge.style.color = '#10b981';
-    badge.style.borderColor = 'rgba(16, 185, 129, 0.4)';
-    badge.style.background = 'rgba(16, 185, 129, 0.15)';
+    badge.textContent = queuedCount > 0 ? `Cloud Sync: Flushing (${queuedCount})` : 'Cloud Sync: Active';
+    badge.style.color = '#34e89e';
+    badge.style.borderColor = '#0a192f';
+    badge.style.background = '#0a192f';
   } else {
     badge.className = 'badge badge-cloud-offline';
-    badge.textContent = '☁️ Cloud: Standalone';
-    badge.style.color = '#94a3b8';
-    badge.style.borderColor = 'rgba(148, 163, 184, 0.3)';
-    badge.style.background = 'rgba(148, 163, 184, 0.1)';
+    badge.textContent = queuedCount > 0 ? `Cloud Offline (${queuedCount} Queued)` : 'Cloud: Offline';
+    badge.style.color = '#ffe033';
+    badge.style.borderColor = '#0a192f';
+    badge.style.background = '#0a192f';
   }
 }
 
@@ -135,85 +236,46 @@ export function clearTelemetryStorage() {
 // -------------------------------------------------------------
 // TAB 1: Connection & Ping Log (index.html)
 // -------------------------------------------------------------
-
 export function initReceiverConnectionView() {
   const statusDot = document.getElementById('status-dot');
   const statusText = document.getElementById('status-text');
   const logTerminal = document.getElementById('receiver-log');
   const btnClearLog = document.getElementById('btn-clear-log');
 
-  // Chat elements
-  const messagePanel = document.getElementById('receiver-messages');
-  const replyInput = document.getElementById('receiver-message-input');
-  const replyButton = document.getElementById('btn-receiver-send');
-
-  // Initial connection status
-  if (statusDot) statusDot.classList.remove('connected');
+  if (statusDot) {
+    statusDot.classList.add('connected');
+  }
   if (statusText) {
-    statusText.textContent = 'Connecting to SkyGuard Server...';
+    statusText.textContent = 'Listening on BroadcastChannel (skyguard)';
   }
 
-  // Safe terminal renderer
   function renderTerminalEntry(entryText, timeStr) {
     if (!logTerminal) return;
-
     const line = document.createElement('div');
     line.className = 'log-entry';
-
-    const time = document.createElement('span');
-    time.className = 'log-time';
-    time.textContent = `[${timeStr || new Date().toLocaleTimeString()}] `;
-
-    const content = document.createElement('span');
-    content.textContent = entryText;
-
-    line.append(time, content);
+    line.innerHTML = `<span class="log-time">[${timeStr || new Date().toLocaleTimeString()}]</span> ${entryText}`;
     logTerminal.appendChild(line);
     logTerminal.scrollTop = logTerminal.scrollHeight;
   }
 
-  // Chat renderer
-  function renderChatMessage(sender, message, timeStr) {
-    if (!messagePanel) return;
-
-    const line = document.createElement('div');
-    line.className = 'log-entry';
-
-    const time = document.createElement('span');
-    time.className = 'log-time';
-    time.textContent = `[${timeStr || new Date().toLocaleTimeString()}] `;
-
-    const content = document.createElement('span');
-    content.textContent = `${sender}: ${message}`;
-
-    line.append(time, content);
-    messagePanel.appendChild(line);
-    messagePanel.scrollTop = messagePanel.scrollHeight;
-  }
-
-  // Restore saved ping history
+  // Load and render persistent past pings
   if (logTerminal) {
     logTerminal.innerHTML = '';
-
     const storedPings = getPingsHistory();
-
     if (storedPings.length > 0) {
+      // Stored in reverse chrono, render chrono for display
       for (let i = storedPings.length - 1; i >= 0; i--) {
         const item = storedPings[i];
         renderTerminalEntry(item.text, item.time);
       }
     } else {
-      renderTerminalEntry(
-        'SkyGuard Receiver initialized. Connecting to communication server...'
-      );
+      renderTerminalEntry('SkyGuard Receiver initialized. Waiting for incoming telemetry...');
     }
   }
 
-  // Clear ping history
   if (btnClearLog) {
     btnClearLog.addEventListener('click', () => {
       clearPingsStorage();
-
       if (logTerminal) {
         logTerminal.innerHTML = '';
         renderTerminalEntry('Ping log cleared.');
@@ -221,164 +283,67 @@ export function initReceiverConnectionView() {
     });
   }
 
-  // Send a reply to the sender
-  function sendReply() {
-    const message = replyInput?.value.trim();
-    if (!message) return;
-
-    send({
-      type: 'chat-message',
-      station: 'RECEIVER_NODE',
-      timestamp: new Date().toISOString(),
-      message
-    });
-
-    renderChatMessage('You', message);
-    replyInput.value = '';
-  }
-
-  if (replyButton) {
-    replyButton.addEventListener('click', sendReply);
-  }
-
-  if (replyInput) {
-    replyInput.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && !event.shiftKey) {
-        event.preventDefault();
-        sendReply();
-      }
-    });
-  }
-
-  // Receive server messages
+  // Real-time listener on Tab 1
   onReceive((payload) => {
     if (!payload) return;
-
     const now = new Date().toLocaleTimeString();
 
-    // Server connection status
-    if (payload.type === 'system') {
-      const connected = payload.event === 'connected';
-
-      if (statusDot) {
-        statusDot.classList.toggle('connected', connected);
-      }
-
-      if (statusText) {
-        statusText.textContent = connected
-          ? 'Connected to SkyGuard Server'
-          : 'Reconnecting to SkyGuard Server...';
-      }
-
-      renderTerminalEntry(
-        connected
-          ? `Connected to room: ${payload.room}`
-          : 'Server connection lost. Reconnecting...',
-        now
-      );
-
-      return;
-    }
-
-    // Incoming chat message
-    if (payload.type === 'chat-message') {
-      renderChatMessage(
-        payload.station || 'Sender',
-        payload.message || '',
-        now
-      );
-
-      return;
-    }
-
-    // Incoming ping: acknowledge the sender
     if (payload.type === 'ping') {
       const msg = `Ping received from ${payload.station || 'Sender'} (${payload.message || 'Heartbeat OK'})`;
-
-      send({
-        type: 'ping-ack',
-        station: 'RECEIVER_NODE',
-        timestamp: new Date().toISOString(),
-        replyTo: payload.timestamp,
-        message: 'Receiver acknowledged ping'
-      });
-
       renderTerminalEntry(msg, now);
       savePing({ text: msg, time: now });
-
-      return;
-    }
-
-    // Incoming Excel / file batch
-    if (payload.type === 'file-batch') {
-      const rowCount = Array.isArray(payload.rows)
-        ? payload.rows.length
-        : 0;
-
+    } else if (payload.type === 'file-batch') {
+      const rowCount = Array.isArray(payload.rows) ? payload.rows.length : 0;
       const msg = `File batch received (${rowCount} rows from ${payload.filename || 'Excel upload'}). Dispatched to Dashboard.`;
-
       renderTerminalEntry(msg, now);
       savePing({ text: msg, time: now });
 
+      // Persist batch into shared telemetry store AND forward all rows to Cloud
       if (Array.isArray(payload.rows)) {
         const history = getTelemetryHistory();
-
         for (const row of payload.rows) {
           history.unshift(row);
         }
-
         saveTelemetryHistory(history);
+        forwardBatchToCloud(payload.rows);
       }
-
-      return;
-    }
-
-    // Incoming station telemetry / edge judgment
-    if (payload.station) {
+    } else if (payload.station) {
       let evalResult;
-
-      const isEdgeJudgment = !!(
-        payload.status && payload.decisionPath
-      );
+      const isEdgeJudgment = !!(payload.status && payload.decisionPath);
 
       if (isEdgeJudgment) {
         evalResult = {
           status: payload.status,
-          confidence: payload.confidence != null
-            ? payload.confidence
-            : 0.9,
-          rootCause: payload.rootCause || 'Virtual ESP32 Edge Judgment',
+          confidence: payload.confidence != null ? payload.confidence : 0.9,
+          rootCause: payload.rootCause || "Virtual ESP32 Edge Judgment",
           decisionPath: payload.decisionPath || []
         };
       } else {
         evalResult = checkAnomaly(payload);
       }
 
-      // Update station registry
+      // Sync to station registry
       updateStation(payload.station, evalResult);
 
-      // Forward telemetry to cloud
+      // Forward telemetry & verdict upstream to Cloud Repository
       forwardToCloud(payload, evalResult);
 
       const isAnomaly = evalResult.status !== 'normal';
       const icon = isAnomaly ? '⚠️ [ANOMALY]' : '✅ [TELEMETRY]';
-      const sourceTag = isEdgeJudgment
-        ? '[Virtual ESP32 Edge]'
-        : '[Rule Engine]';
-
-      const detail =
-        `${payload.station} | ${sourceTag} Status: ${evalResult.status.toUpperCase()} (${Math.round(evalResult.confidence * 100)}% Conf) • ${evalResult.rootCause}`;
-
+      const sourceTag = isEdgeJudgment ? '[Virtual ESP32 Edge]' : '[Rule Engine]';
+      const detail = `${payload.station} | ${sourceTag} Status: ${evalResult.status.toUpperCase()} (${Math.round(evalResult.confidence * 100)}% Conf) • ${evalResult.rootCause}`;
+      
       renderTerminalEntry(`${icon} ${detail}`, now);
       savePing({ text: `${icon} ${detail}`, time: now });
 
-      // Persist telemetry for the dashboard
+      // Persist reading to telemetry store so Dashboard has it when user navigates
       const history = getTelemetryHistory();
       history.unshift(payload);
       saveTelemetryHistory(history);
     }
   });
 }
+
 // -------------------------------------------------------------
 // TAB 2: Anomaly Detection Dashboard (dashboard.html)
 // -------------------------------------------------------------
@@ -432,7 +397,7 @@ export function initDashboardView() {
   }
 
   // Unified reading processor: handles edge judgments or raw sensor readings
-  function ingestReading(reading, shouldSaveToStorage = true) {
+  function ingestReading(reading, shouldSaveToStorage = true, shouldForwardToCloud = true) {
     if (!reading || !reading.station) return;
 
     let result;
@@ -454,8 +419,10 @@ export function initDashboardView() {
     // Always update station registry with latest known state
     updateStation(reading.station, result);
     
-    // Relay upstream to IMD Cloud Central
-    forwardToCloud(reading, result);
+    // Relay upstream to IMD Cloud Central only for new live events (not localStorage hydration)
+    if (shouldForwardToCloud) {
+      forwardToCloud(reading, result);
+    }
     
     // Unique fingerprint for this telemetry event
     const uniqueId = `${reading.station}_${reading.timestamp || ''}_${reading.status || reading.temp || ''}_${reading.confidence || reading.pressure || ''}`;
@@ -742,14 +709,18 @@ export function initDashboardView() {
     });
   });
 
-  // 1. Initial hydration: Load stored telemetry from localStorage!
+  // 1. Initial hydration: Load stored telemetry from localStorage (do not re-upload duplicates!)
   const storedTelemetry = getTelemetryHistory();
   if (storedTelemetry.length > 0) {
     // Stored in reverse chrono (most recent first), ingest from oldest to newest
     for (let i = storedTelemetry.length - 1; i >= 0; i--) {
-      ingestReading(storedTelemetry[i], false);
+      ingestReading(storedTelemetry[i], false, false);
     }
   }
+
+  // Periodically check cloud health & flush any queued offline inputs
+  flushPendingCloudQueue();
+  setInterval(flushPendingCloudQueue, 10000);
 
   // 2. Real-time transport listener for single telemetry, file batches, or pings
   onReceive((message) => {
@@ -765,14 +736,15 @@ export function initDashboardView() {
 
     // Single reading / judgment: { station, timestamp, status, confidence, rootCause, decisionPath }
     if (message.station) {
-      ingestReading(message, true);
+      ingestReading(message, true, true);
     }
     // File batch schema: { type: "file-batch", rows: [ ... ] }
     else if (message.type === 'file-batch' && Array.isArray(message.rows)) {
-      message.rows.forEach(row => ingestReading(row, false));
-      // Save full batch once
+      message.rows.forEach(row => ingestReading(row, false, false));
+      // Save full batch once to localStorage AND atomically to Cloud
       const stored = readingsList.map(i => i.reading);
       saveTelemetryHistory(stored);
+      forwardBatchToCloud(message.rows);
     }
   });
 }

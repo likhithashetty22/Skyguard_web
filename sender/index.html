@@ -3,17 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SkyGuard AI — Sender Console (Connection)</title>
+  <title>SkyGuard AI Sender Console</title>
   <link rel="stylesheet" href="css/theme.css">
   <link rel="stylesheet" href="css/sender.css">
 </head>
 <body>
-<iframe
-  id="sky-background-frame"
-  src="bgsky.html"
-  title="Animated sky background"
-  aria-hidden="true">
-</iframe>
+<div id="canvas-container" aria-hidden="true">
+  <canvas id="skyCanvas"></canvas>
+</div>
   <!-- App Header & Navigation Tabs -->
   <header class="app-header">
     <div class="header-inner">
@@ -30,7 +27,7 @@
           Connection Handshake
         </a>
         <a href="stations.html" class="nav-tab">
-          Karnataka Map
+        Map
         </a>
         <a href="station-detail.html" class="nav-tab">
           Station Detail & Upload
@@ -49,40 +46,23 @@
     <div class="card">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Level 1: WebSocket Transport & Connection Status</h2>
-<p class="card-description">
-  Verify real-time communication with the SkyGuard AI Receiver through the cloud-hosted WebSocket relay. Supports communication across different devices and networks.
-</p></div>
+          <h2 class="card-title">Level 1: Transport Handshake & Channel Status</h2>
       </div>
 
       <div class="handshake-grid">
         <div class="control-panel">
           <div class="ping-action-box">
-            <h3 style="margin-bottom: 0.75rem; font-size: 1.1rem;">WebSocket Ping Test</h3>
-           <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 1.25rem;">
-  Send a live test ping through the SkyGuard cloud relay. Open the Receiver on another device, even on a different network, to verify communication.
-</p>
+            <h3 style="margin-bottom: 0.75rem; font-size: 1.1rem;">BroadcastChannel Ping Test</h3>
+            <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 1.25rem;">
+              Click below to send a live test ping across tabs.
+            </p>
             <button id="btn-ping" class="btn btn-primary" style="font-size: 1rem; padding: 0.75rem 1.5rem;">
               Send Test Ping
             </button>
           </div>
 
-          
-<div class="detail-section" style="margin-top: 1rem; padding: 1rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-md);">
-  <h3 style="margin-bottom: 0.75rem;">Send a Message to Receiver</h3>
-  <textarea id="message-input" placeholder="Type your message..." rows="3"
-    style="width: 100%; padding: 0.75rem; border-radius: 6px; background: var(--bg-surface); color: var(--text-main); border: 1px solid var(--border-subtle);"></textarea>
-  <button id="btn-send-message" class="btn btn-primary" style="margin-top: 0.5rem;">
-    Send Message
-  </button>
-  <div id="sender-messages" class="log-terminal" style="margin-top: 1rem; min-height: 100px;"></div>
-</div>
-
           <div class="detail-section" style="background: var(--bg-surface-elevated); padding: 1rem; border-radius: var(--radius-md); border: 1px solid var(--border-subtle);">
             <h4 style="font-size: 0.85rem; color: var(--brand-accent); margin-bottom: 0.5rem; text-transform: uppercase;">Quick Navigation</h4>
-            <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 0.75rem;">
-              Proceed to simulate AWS telemetry or review live Western Ghats stations:
-            </p>
             <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
               <a href="stations.html" class="btn btn-outline" style="font-size: 0.8rem;">Go to Map & Simulation →</a>
               <a href="station-detail.html" class="btn btn-outline" style="font-size: 0.8rem;">Go to Station 24h & Excel Upload →</a>
@@ -93,7 +73,6 @@
         <div>
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
             <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase;">Outbound Activity Log</label>
-           <span style="font-size: 0.75rem; color: var(--text-muted);">WebSocket Room: skyguard-demo</span>
           </div>
           <div id="sender-log" class="log-terminal"></div>
         </div>
@@ -101,6 +80,7 @@
     </div>
   </main>
 
+  <script src="../shared/bgsky.js"></script>
   <script type="module">
     import { initConnectionView } from './js/sender.js';
     function boot() {
