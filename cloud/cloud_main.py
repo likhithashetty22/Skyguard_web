@@ -14,7 +14,7 @@ import sqlite3
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi import FastAPI, HTTPException, BackgroundTasks, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, FileResponse
@@ -43,6 +43,57 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+# -----------------------------------------------------------------------------------------
+# SkyGuard WebSocket Relay — Cross-Device Sender / Receiver Communication
+# -----------------------------------------------------------------------------------------
+
+ROOM_CONNECTIONS: Dict[str, set] = {}
+
+
+@app.websocket("/ws/skyguard/{room_id}")
+async def skyguard_websocket(websocket: WebSocket, room_id: str):
+    await websocket.accept()
+
+    if room_id not in ROOM_CONNECTIONS:
+        ROOM_CONNECTIONS[room_id] = set()
+
+    ROOM_CONNECTIONS[room_id].add(websocket)
+    print(f"[SkyGuard WS] Client connected to room: {room_id}")
+
+    try:
+        while True:
+            message = await websocket.receive_text()
+
+            # Forward the message to every other connected client in this room.
+            disconnected = set()
+
+            for peer in list(ROOM_CONNECTIONS.get(room_id, set())):
+                if peer is websocket:
+                    continue
+
+                try:
+                    await peer.send_text(message)
+                except Exception:
+                    disconnected.add(peer)
+
+            # Remove clients that could no longer receive messages.
+            for peer in disconnected:
+                ROOM_CONNECTIONS[room_id].discard(peer)
+
+    except WebSocketDisconnect:
+        print(f"[SkyGuard WS] Client disconnected from room: {room_id}")
+
+    except Exception as exc:
+        print(f"[SkyGuard WS] Connection error: {exc}")
+
+    finally:
+        ROOM_CONNECTIONS.get(room_id, set()).discard(websocket)
+
+        if room_id in ROOM_CONNECTIONS and not ROOM_CONNECTIONS[room_id]:
+            del ROOM_CONNECTIONS[room_id]
+
 
 # Enterprise Security Headers Middleware
 @app.middleware("http")
